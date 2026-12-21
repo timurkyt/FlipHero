@@ -1,20 +1,37 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Flip Hero
 
-# Run and deploy your AI Studio app
+A neon arcade pinball roguelike. Launch, chain combos, drain rival HP, and draft run upgrades — every run starts from zero.
 
-This contains everything you need to run your app locally.
+## Stack
 
-View your app in AI Studio: https://ai.studio/apps/660eff88-e96e-443a-95e7-6ad1b2fa3418
+- **TypeScript** + **Phaser 3** — game scene and physics rendering
+- **Planck.js** — rigid-body pinball physics
+- **Vite** + **React** — dev tooling and HUD shell
+- **Tailwind CSS** — HUD styling
+- **Vitest** — unit tests for game logic
 
-## Run Locally
+## Run locally
 
-**Prerequisites:**  Node.js
+**Prerequisites:** Node.js 18+
 
+```bash
+npm install
+npm run dev
+```
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## Scripts
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Start the dev server |
+| `npm run build` | Production build to `dist/` |
+| `npm run test` | Run the unit test suite |
+
+## Design
+
+See [DESIGN.md](DESIGN.md) for the full game design: run structure, scoring formulas, data schemas, and milestones.
+
+## Roadmap
+
+- Electron packaging for desktop
+- Steamworks integration via Greenworks

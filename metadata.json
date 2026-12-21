@@ -1,6 +1,0 @@
-{
-  "name": "Flip Hero",
-  "description": "A neon arcade pinball roguelike powered by Phaser 3 and Planck.js physics. Launch, chain combos, drain rival HP, and draft run upgrades.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
