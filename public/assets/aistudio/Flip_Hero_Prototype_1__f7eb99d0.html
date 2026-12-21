@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flip Hero Prototype</title>
+<meta name="claude:search" content="Flip Hero is a playable pinball roguelike prototype. Launch the ball, hit bumpers to build score, multiplier and combo, and drain the opponent's HP to clear each stage. Between stages you pick upgrades while stages scale up. Neon arcade look, similar to Balatro-style pinball roguelikes.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#e6e9f2;--panel:#fff;--text:#14182c;--dim:#5b6486;--line:#c5cbe0;--acc:#d9480f;--cy:#0b9aa3;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#080b18;--panel:#111733;--text:#e8ecff;--dim:#8c97c4;--line:#27305c;--acc:#ffb347;--cy:#2de3e8}}
+:root[data-theme="dark"]{--bg:#080b18;--panel:#111733;--text:#e8ecff;--dim:#8c97c4;--line:#27305c;--acc:#ffb347;--cy:#2de3e8}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 "Trebuchet MS",Verdana,sans-serif}
+.g{display:flex;gap:14px;justify-content:center;align-items:flex-start;padding:12px}
+.p{width:210px;background:var(--panel);border:2px solid var(--line);border-radius:6px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.p h2{margin:0;font:700 22px/1.1 "Courier New",monospace}.p h3{margin:6px 0 0;font-size:14px}
+.sc{font:700 40px/1 "Courier New",monospace;color:var(--acc)}
+.bar{height:10px;background:var(--line);border-radius:2px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--cy)}.bar.r i{background:#e5383b}
+small{color:var(--dim)}ul{margin:0;padding-left:18px}
+.em{font-size:54px;line-height:1}
+.tb{position:relative;height:min(94vh,820px);aspect-ratio:480/820}
+canvas{width:100%;height:100%;display:block;border-radius:6px;border:2px solid var(--line);box-sizing:border-box;touch-action:none}
+#ov{position:absolute;inset:0;background:rgba(6,8,20,.88);color:#e8ecff;display:flex;flex-direction:column;justify-content:center;gap:10px;padding:24px;border-radius:6px}
+#ov[hidden]{display:none}#ov h2{margin:0 0 4px;font:700 26px "Courier New",monospace}
+#ov button{font:inherit;text-align:left;padding:10px 12px;border:2px solid #2de3e8;background:#141a3d;color:#e8ecff;border-radius:4px;cursor:pointer}
+#ov button:hover,#ov button:focus-visible{background:#1e2760;outline:2px solid #ffb347}#ov button b{display:block;color:#ffb347}
+@media(max-width:760px){.g{flex-direction:column;align-items:center}.p{width:100%;max-width:480px;box-sizing:border-box}.tb{height:min(78vh,820px)}}
+</style>
+</head>
+<body>
+<main class="g">
+<aside class="p">
+<h2>Stage <span id="st"></span></h2>
+<div id="bl"></div>
+<div class="sc" id="sc"></div>
+<div>Base +<b id="bs"></b> × Mult <b id="mu"></b></div>
+<div>Combo ×<b id="cb"></b></div><div class="bar"><i id="cbar"></i></div>
+<small>Flippers: ← → or Z / M, or tap left and right halves. Launch: Space or tap.</small>
+</aside>
+<div class="tb"><canvas id="c" width="480" height="820"></canvas><div id="ov" hidden></div></div>
+<aside class="p">
+<div class="em" id="oe"></div><h2 id="on" style="font-size:18px"></h2>
+<div>HP <b id="hp"></b></div><div class="bar r"><i id="hbar"></i></div>
+<small id="ab"></small>
+<h3>Run upgrades</h3><ul id="ul"></ul><small>Best stage: <span id="be">1</span></small>
+</aside>
+</main>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),x=cv.getContext('2d'),W=480,H=820,R=10;
+const SLOTS=[[95,330],[352,330],[223,300],[130,470],[317,470],[223,400]];
+const walls=[[10,250,10,660],[10,660,140,725],[437,660,307,725],[437,330,437,780],[437,780,470,780],[470,250,470,780]];
+for(let i=0;i<24;i++){const a=Math.PI+Math.PI*i/24,b=Math.PI+Math.PI*(i+1)/24;walls.push([240+230*Math.cos(a),250+230*Math.sin(a),240+230*Math.cos(b),250+230*Math.sin(b)])}
+const FT=7,PV=[140,307],REST=.47,MIN_GAP=R*3,MAXL=(PV[1]-PV[0]-2*FT-MIN_GAP)/(2*Math.cos(REST));
+const OPP=[['😤','Neon Challenger'],['🤖','Pixel Punk'],['👹','Chrome Baron'],['🧙','Tilt Witch']];
+const UPS=[['+25 Base','Every hit scores 25 more',()=>S.base+=25],['+0.5 Mult','Multiplier for the rest of the run',()=>S.mult+=.5],['+15% Crit','Crits score ×2',()=>S.crit=Math.min(.8,S.crit+.15)],['+1 Ball','One more ball each stage',()=>S.max++],['Big Flippers','Flippers 12% longer, up to the gap limit',()=>S.fl=Math.min(MAXL,S.fl*1.12)],['Slow Gravity','Ball falls 10% slower',()=>S.gm*=.9],['Score Bumper','Added to a free slot',()=>addB('s'),1],['Mult Bumper','Each hit raises the multiplier',()=>addB('m'),1]];
+let S,B,fl,bumps,used=0,floats=[],acc=0,last=0,best=1,gate=false,still=0;
+const K=new Set(),ptr=new Map();
+try{best=+localStorage.getItem('fh-best')||1}catch(e){}
+const pressed=s=>[...ptr.values()].includes(s)||K.has(s?'ArrowRight':'ArrowLeft')||K.has(s?'KeyM':'KeyZ')||K.has(s?'KeyD':'KeyA');
+function reset(){S={stage:1,score:0,base:0,mult:1,combo:1,idle:0,crit:.1,max:3,gm:1,fl:Math.min(58,MAXL),hp:0,hpMax:0,balls:3,state:'ready',up:{}};
+ bumps=[[150,230,'s'],[296,230,'s'],[223,150,'m']].map(o=>({x:o[0],y:o[1],t:o[2],r:24,f:0}));used=0;
+ fl=[{px:140,py:725,d:1,a:.47,w:0},{px:307,py:725,d:-1,a:.47,w:0}];setup();ov(null);ups()}
+function setup(){const boss=S.stage%5==0;S.hpMax=Math.round(2000*1.3**(S.stage-1)*(boss?1.5:1)/50)*50;S.hp=S.hpMax;S.balls=S.max;S.combo=1;spawn()}
+function spawn(){B={x:453,y:758,vx:0,vy:0};S.state='ready';gate=false;still=0}
+function addB(t){const s=SLOTS[used++];bumps.push({x:s[0],y:s[1],t,r:24,f:0})}
+function launch(){if(B&&(S.state=='ready'||S.state=='play')&&B.x>440&&B.y>400&&Math.hypot(B.vx,B.vy)<300){B.vy=-1500;B.vx=0;S.state='play'}}
+function tip(f){return[f.px+f.d*S.fl*Math.cos(f.a),f.py+S.fl*Math.sin(f.a)]}
+function hit(b,ax,ay,bx,by,e,rad,f){const dx=bx-ax,dy=by-ay;let t=((b.x-ax)*dx+(b.y-ay)*dy)/(dx*dx+dy*dy);t=t<0?0:t>1?1:t;
+ const px=ax+dx*t,py=ay+dy*t;let nx=b.x-px,ny=b.y-py;const d=Math.hypot(nx,ny),rr=R+rad;if(d>=rr||!d)return;
+ nx/=d;ny/=d;b.x=px+nx*rr;b.y=py+ny*rr;let sx=0,sy=0;
+ if(f){const om=f.d*f.w;sx=-om*(py-f.py);sy=om*(px-f.px)}
+ const vn=(b.vx-sx)*nx+(b.vy-sy)*ny;if(vn<0){b.vx-=(1+e)*vn*nx;b.vy-=(1+e)*vn*ny}}
+function pop(px,py,t,c){floats.push({x:px,y:py,t,c,l:1})}
+function bump(k){k.f=1;S.idle=0;S.combo=Math.min(5,S.combo+.1);const c=Math.random()<S.crit;
+ let g=Math.round(((k.t=='s'?100:50)+S.base)*S.mult*S.combo*(c?2:1));
+ if(k.t=='m'){S.mult+=.2;pop(k.x,k.y-52,'+0.2 MULT','#ffb347')}
+ S.score+=g;S.hp-=g;pop(k.x,k.y-30,(c?'CRIT! ':'+')+g,c?'#ffe14d':'#fff');if(S.hp<=0&&S.state!='shop')clear()}
+function step(dt){
+ fl.forEach((f,i)=>{const t=pressed(i)?-.55:.47,n=f.a+Math.max(-20*dt,Math.min(20*dt,t-f.a));f.w=(n-f.a)/dt;f.a=n});
+ const b=B;b.vy+=1300*(1+.03*(S.stage-1))*S.gm*dt;b.x+=b.vx*dt;b.y+=b.vy*dt;
+ for(const w of walls)hit(b,w[0],w[1],w[2],w[3],.45,0);
+ if(!gate&&S.state=='play'&&b.x<425&&b.y<300)gate=true;
+ if(gate)hit(b,437,330,437,120,.45,0);
+ fl.forEach(f=>{const t=tip(f);hit(b,f.px,f.py,t[0],t[1],.3,7,f)});
+ for(const k of bumps){let nx=b.x-k.x,ny=b.y-k.y;const d=Math.hypot(nx,ny),rr=R+k.r;
+  if(d<rr&&d){nx/=d;ny/=d;b.x=k.x+nx*rr;b.y=k.y+ny*rr;const vn=b.vx*nx+b.vy*ny;if(vn<0){b.vx-=2*vn*nx;b.vy-=2*vn*ny}
+   b.vx+=nx*250;b.vy+=ny*250;bump(k)}}
+ const s=Math.hypot(b.vx,b.vy);if(s>1900){b.vx*=1900/s;b.vy*=1900/s}}
+function lose(){S.balls--;S.combo=1;if(S.balls<=0&&S.hp>0)over();else spawn()}
+function clear(){S.state='shop';const pool=UPS.filter(u=>(!u[3]||used<SLOTS.length)&&(u[0]!='Big Flippers'||S.fl<MAXL-.5)).sort(()=>Math.random()-.5).slice(0,3);window.pool=pool;
+ ov('<h2>Stage '+S.stage+' cleared</h2><small style="color:#8c97c4">Pick one upgrade for the rest of the run.</small>'+pool.map((u,i)=>'<button data-i="'+i+'"><b>'+u[0]+'</b>'+u[1]+'</button>').join(''))}
+function over(){S.state='over';if(S.stage>best){best=S.stage;try{localStorage.setItem('fh-best',best)}catch(e){}}
+ ov('<h2>Run over</h2><div>You reached stage '+S.stage+' with '+S.score.toLocaleString()+' points.</div><button data-a="r"><b>Start a new run</b>Everything resets, as in a roguelike.</button>')}
+function ov(h){const o=$('ov');o.hidden=!h;if(h)o.innerHTML=h}
+$('ov').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.a)return reset();const u=window.pool[+b.dataset.i];u[2]();S.up[u[0]]=(S.up[u[0]]||0)+1;S.stage++;setup();ov(null);ups()}
+function ups(){$('ul').innerHTML=Object.entries(S.up).map(e=>'<li>'+e[0]+' ×'+e[1]+'</li>').join('')||'<small>None yet</small>'}
+function hud(){const o=OPP[(S.stage-1)%4],boss=S.stage%5==0;
+ $('st').textContent=S.stage+(boss?' (boss)':'');$('bl').textContent='●'.repeat(Math.max(0,S.balls))+'○'.repeat(Math.max(0,S.max-S.balls));
+ $('sc').textContent=String(S.score).padStart(6,'0');$('bs').textContent=S.base;$('mu').textContent=S.mult.toFixed(1);
+ $('cb').textContent=S.combo.toFixed(1);$('cbar').style.width=(S.combo-1)/4*100+'%';
+ $('oe').textContent=boss?'👑':o[0];$('on').textContent=boss?'Boss: Arcade Rival':o[1];
+ $('hp').textContent=Math.max(0,S.hp)+' / '+S.hpMax;$('hbar').style.width=Math.max(0,S.hp)/S.hpMax*100+'%';
+ $('ab').textContent='Special: gravity rises 3% every stage. Bosses have 1.5× HP.';$('be').textContent=best}
+function draw(){const g=x.createLinearGradient(0,0,0,H);g.addColorStop(0,'#141a38');g.addColorStop(1,'#0a0d1c');x.fillStyle=g;x.fillRect(0,0,W,H);
+ x.lineCap='round';x.lineWidth=6;x.strokeStyle='#8a6a4a';
+ for(const w of walls){x.beginPath();x.moveTo(w[0],w[1]);x.lineTo(w[2],w[3]);x.stroke()}
+ x.lineWidth=gate?6:2;x.strokeStyle=gate?'#8a6a4a':'rgba(255,179,71,.3)';x.beginPath();x.moveTo(437,330);x.lineTo(437,131);x.stroke();
+ x.setLineDash([6,6]);x.lineWidth=2;x.strokeStyle='#5b6a9a';
+ SLOTS.slice(used).forEach(s=>{x.beginPath();x.arc(s[0],s[1],24,0,7);x.stroke()});x.setLineDash([]);
+ x.font='bold 11px monospace';x.textAlign='center';
+ for(const k of bumps){x.beginPath();x.arc(k.x,k.y,k.r+k.f*4,0,7);x.fillStyle=k.t=='s'?'#2de3e8':'#ff7a3a';x.shadowColor=x.fillStyle;x.shadowBlur=8+k.f*22;x.fill();x.shadowBlur=0;
+  x.fillStyle='#0a0d1c';x.fillText(k.t=='s'?'SCORE':'MULT',k.x,k.y+4);k.f=Math.max(0,k.f-.06)}
+ x.lineWidth=2*FT;x.strokeStyle='#e8ecff';fl.forEach(f=>{const t=tip(f);x.beginPath();x.moveTo(f.px,f.py);x.lineTo(t[0],t[1]);x.stroke()});
+ x.fillStyle='#e5383b';fl.forEach(f=>{x.beginPath();x.arc(f.px,f.py,6,0,7);x.fill()});
+ const r=x.createRadialGradient(B.x-3,B.y-3,1,B.x,B.y,R);r.addColorStop(0,'#fff');r.addColorStop(1,'#8d96b5');x.fillStyle=r;x.beginPath();x.arc(B.x,B.y,R,0,7);x.fill();
+ x.font='bold 18px monospace';for(const f of floats){x.globalAlpha=Math.max(0,f.l);x.fillStyle=f.c;x.fillText(f.t,f.x,f.y)}x.globalAlpha=1;
+ if(S.state=='ready'){x.fillStyle='#e8ecff';x.font='bold 16px monospace';x.fillText('Space or tap to launch',223,560)}}
+function loop(t){const dt=Math.min((t-last)/1000||0,.05);last=t;
+ if(S.state=='ready'||S.state=='play'){acc+=dt;while(acc>=1/240&&(S.state=='ready'||S.state=='play')){step(1/240);acc-=1/240}
+  S.idle+=dt;if(S.idle>2)S.combo=Math.max(1,S.combo-.5*dt);
+  still=(S.state=='play'&&B.x<437&&B.y>450&&Math.hypot(B.vx,B.vy)<120)?still+dt:0;
+  if(still>1.2){B.vy=-650;B.vx=(Math.random()-.5)*300;still=0;pop(B.x,B.y-30,'Nudge!','#8c97c4')}
+  if(B.y>H+30)lose()}
+ floats.forEach(f=>{f.l-=dt;f.y-=30*dt});floats=floats.filter(f=>f.l>0);draw();hud();requestAnimationFrame(loop)}
+addEventListener('keydown',e=>{K.add(e.code);if(e.code=='Space'||e.code=='ArrowDown'){launch();e.preventDefault()}if(e.code.startsWith('Arrow'))e.preventDefault()});
+addEventListener('keyup',e=>K.delete(e.code));
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);const r=cv.getBoundingClientRect();ptr.set(e.pointerId,(e.clientX-r.left)/r.width<.5?0:1);launch();e.preventDefault()});
+['pointerup','pointercancel'].forEach(n=>cv.addEventListener(n,e=>ptr.delete(e.pointerId)));
+reset();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
