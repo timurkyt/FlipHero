@@ -77,6 +77,145 @@ export function FlipHeroLogo({ className = '' }: { className?: string }) {
   );
 }
 
+// Pixel-art opponent sprites: 16 rows of 8 chars, mirrored to 16 wide at render.
+// `k` is not in any palette and falls back to SPRITE_FALLBACK (dark outline).
+const SPRITE_FALLBACK = '#0b0a1c';
+
+const OPPONENT_SPRITES: Record<string, { pal: Record<string, string>; rows: string[] }> = {
+  neon: {
+    pal: { a: '#2de3e8', b: '#3b4a8c', c: '#27315f', w: '#e8ffff' },
+    rows: [
+      '.......k',
+      '......ka',
+      '.......k',
+      '..kkkkkk',
+      '..kbbbbb',
+      '..kbkkkk',
+      '.kkbkwak',
+      'kakbkaak',
+      'kakbkkkk',
+      '.kkbkkaa',
+      '..kbkkkk',
+      '..kbbbbb',
+      '..kkkkkk',
+      '...kccca',
+      '..kccccc',
+      '..kkkkkk',
+    ],
+  },
+  punk: {
+    pal: { a: '#ff7a3a', g: '#8fd14f', d: '#4f8a3c', w: '#fff3c4' },
+    rows: [
+      '.......k',
+      '......ka',
+      '.....kaa',
+      '.....kaa',
+      '....kkaa',
+      'k..kggga',
+      'kkkggggg',
+      'kdkgkkgg',
+      'kddgkwkg',
+      '.kdgkkgg',
+      '..kggggg',
+      '..kgkkkk',
+      '..kgkwkw',
+      '...kgkkk',
+      '....kddd',
+      '...kkkkk',
+    ],
+  },
+  baron: {
+    pal: { s: '#c9d2ee', d: '#7b85ad', h: '#2a2448', r: '#e5383b' },
+    rows: [
+      '....kkkk',
+      '....khhh',
+      '....khhh',
+      '....khhh',
+      '....krrr',
+      '..kkkkkk',
+      '...kssss',
+      '..kssssk',
+      '..kskkks',
+      '..kskrks',
+      '..kssssk',
+      '..kdsssk',
+      '...kdsss',
+      '...kskks',
+      '....kddd',
+      '.....kkk',
+    ],
+  },
+  witch: {
+    pal: { h: '#6a3fa0', a: '#ffb347', f: '#7fd8b0', e: '#ffe14d', r: '#c2477e' },
+    rows: [
+      '.......k',
+      '......kh',
+      '.....khh',
+      '.....khh',
+      '....khhh',
+      '....kaaa',
+      'kkkkkhhh',
+      'khhhhhhh',
+      '.kkkkkkk',
+      '..krkfff',
+      '..krkeek',
+      '.krrkfff',
+      '.krrkfkk',
+      '.krr.kff',
+      '.krkhhkk',
+      '..kkhhhh',
+    ],
+  },
+  boss: {
+    pal: { y: '#ffe14d', a: '#c98a2b', s: '#4b4478', r: '#ff4252' },
+    rows: [
+      '.......k',
+      '.k....ky',
+      'kyk..kyy',
+      'kyykkyyy',
+      'kyyyyyyr',
+      'kaaaaaaa',
+      'kkkkkkkk',
+      '.kssssss',
+      'kakskkks',
+      'kakskrrk',
+      'kakssskk',
+      '.kksssss',
+      '..kskyky',
+      '..kskkkk',
+      '...ksssa',
+      '....kkkk',
+    ],
+  },
+};
+
+function PixelSprite({ id }: { id: string }) {
+  const { pal, rows } = OPPONENT_SPRITES[id] ?? OPPONENT_SPRITES.boss;
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      shapeRendering="crispEdges"
+      className="h-[88%] w-[88%]"
+      aria-hidden="true"
+    >
+      {rows.flatMap((row, y) =>
+        [...row, ...[...row].reverse()].map((ch, x) =>
+          ch === '.' ? null : (
+            <rect
+              key={`${x}-${y}`}
+              x={x}
+              y={y}
+              width={1}
+              height={1}
+              fill={pal[ch] ?? SPRITE_FALLBACK}
+            />
+          ),
+        ),
+      )}
+    </svg>
+  );
+}
+
 export function OpponentPortrait({
   opponent,
   hitFlashSeq,
@@ -108,104 +247,7 @@ export function OpponentPortrait({
           : `0 8px 24px rgba(0,0,0,0.45), inset 0 0 20px ${opponent.accent}1f`,
       }}
     >
-      <svg viewBox="0 0 96 96" className="h-[88%] w-[88%]" aria-hidden="true">
-        {opponent.id === 'neon' && (
-          <g>
-            <circle cx="48" cy="48" r="38" fill="#111a3b" stroke="#2de3e8" strokeWidth="2.5" />
-            <path d="M24 62 Q48 80 72 62 L68 78 Q48 88 28 78 Z" fill="#1f2d61" />
-            {/* Helmet */}
-            <path d="M22 48 C22 24 74 24 74 48 L70 58 L26 58 Z" fill="#233066" stroke="#2de3e8" strokeWidth="2" />
-            {/* Glowing visor */}
-            <rect x="27" y="40" width="42" height="12" rx="6" fill="#2de3e8" />
-            <rect x="31" y="42" width="16" height="4" rx="2" fill="#e8ffff" fillOpacity="0.85" />
-            {/* Headphones */}
-            <rect x="15" y="40" width="8" height="20" rx="3" fill="#ffb347" />
-            <rect x="73" y="40" width="8" height="20" rx="3" fill="#ffb347" />
-            {/* Smirk */}
-            <path d="M40 65 Q49 71 58 63" stroke="#e8ecff" strokeWidth="2.8" strokeLinecap="round" fill="none" />
-          </g>
-        )}
-
-        {opponent.id === 'punk' && (
-          <g>
-            <circle cx="48" cy="48" r="38" fill="#171936" stroke="#ff7a3a" strokeWidth="2.5" />
-            {/* Antenna */}
-            <line x1="48" y1="16" x2="48" y2="27" stroke="#ffb347" strokeWidth="3" strokeLinecap="round" />
-            <circle cx="48" cy="14" r="4.5" fill="#2de3e8" />
-            {/* Bot head */}
-            <rect x="24" y="28" width="48" height="42" rx="10" fill="#242e5c" stroke="#ff7a3a" strokeWidth="2.5" />
-            {/* Screen face */}
-            <rect x="30" y="36" width="36" height="24" rx="4" fill="#090c1c" />
-            {/* Pixel eyes */}
-            <rect x="36" y="42" width="8" height="8" fill="#2de3e8" />
-            <rect x="52" y="42" width="8" height="8" fill="#2de3e8" />
-            {/* Jagged grin */}
-            <path d="M36 55 L42 52 L48 56 L54 52 L60 55" stroke="#ffb347" strokeWidth="2.2" fill="none" strokeLinecap="round" />
-            {/* Jaw bolts */}
-            <circle cx="29" cy="64" r="2.2" fill="#8b96c4" />
-            <circle cx="67" cy="64" r="2.2" fill="#8b96c4" />
-          </g>
-        )}
-
-        {opponent.id === 'baron' && (
-          <g>
-            <circle cx="48" cy="48" r="38" fill="#1c1429" stroke="#e5383b" strokeWidth="2.5" />
-            {/* Horns / crest */}
-            <path d="M26 30 L20 14 L38 25 Z" fill="#ffb347" />
-            <path d="M70 30 L76 14 L58 25 Z" fill="#ffb347" />
-            {/* Mask */}
-            <path d="M24 34 L48 22 L72 34 L66 68 L48 78 L30 68 Z" fill="#2a2d4f" stroke="#e5383b" strokeWidth="2.5" />
-            {/* Slit glowing eyes */}
-            <polygon points="32,44 45,48 33,51" fill="#e5383b" />
-            <polygon points="64,44 51,48 63,51" fill="#e5383b" />
-            {/* Chrome grill */}
-            <rect x="36" y="58" width="24" height="10" rx="3" fill="#0d1122" stroke="#8b96c4" strokeWidth="1.5" />
-            <line x1="42" y1="58" x2="42" y2="68" stroke="#8b96c4" strokeWidth="1.5" />
-            <line x1="48" y1="58" x2="48" y2="68" stroke="#8b96c4" strokeWidth="1.5" />
-            <line x1="54" y1="58" x2="54" y2="68" stroke="#8b96c4" strokeWidth="1.5" />
-          </g>
-        )}
-
-        {opponent.id === 'witch' && (
-          <g>
-            <circle cx="48" cy="48" r="38" fill="#161433" stroke="#ffb347" strokeWidth="2.5" />
-            {/* Hat brim & peak */}
-            <ellipse cx="48" cy="39" rx="34" ry="8" fill="#272152" stroke="#ffb347" strokeWidth="2" />
-            <path d="M28 38 L52 10 L68 38 Z" fill="#2e2663" stroke="#ffb347" strokeWidth="2" />
-            <path d="M31 35 Q48 39 65 35" stroke="#2de3e8" strokeWidth="3.5" fill="none" />
-            {/* Face silhouette */}
-            <circle cx="48" cy="56" r="18" fill="#1c2248" />
-            {/* Glowing eyes */}
-            <ellipse cx="41" cy="54" rx="4.5" ry="3" fill="#ffe14d" />
-            <ellipse cx="55" cy="54" rx="4.5" ry="3" fill="#ffe14d" />
-            {/* Arcane diamond */}
-            <polygon points="48,61 52,66 48,71 44,66" fill="#2de3e8" />
-          </g>
-        )}
-
-        {opponent.id === 'boss' && (
-          <g>
-            <circle cx="48" cy="48" r="40" fill="#22192e" stroke="#ffe14d" strokeWidth="3" />
-            {/* Golden Crown */}
-            <path
-              d="M22 33 L26 14 L38 25 L48 10 L58 25 L70 14 L74 33 Z"
-              fill="#ffb347"
-              stroke="#fff3b0"
-              strokeWidth="1.8"
-            />
-            <circle cx="48" cy="24" r="3.5" fill="#e5383b" />
-            {/* Armored visor head */}
-            <path d="M22 36 L74 36 L68 72 L48 82 L28 72 Z" fill="#2b2654" stroke="#ffe14d" strokeWidth="2.5" />
-            {/* Burning visor */}
-            <path d="M28 48 L46 53 L48 49 L50 53 L68 48 L64 58 L32 58 Z" fill="#ffe14d" />
-            <circle cx="38" cy="53" r="2.2" fill="#e5383b" />
-            <circle cx="58" cy="53" r="2.2" fill="#e5383b" />
-            {/* Jaw vents */}
-            <path d="M36 66 L60 66" stroke="#2de3e8" strokeWidth="3" strokeLinecap="round" />
-            <path d="M40 72 L56 72" stroke="#ffb347" strokeWidth="2.5" strokeLinecap="round" />
-          </g>
-        )}
-      </svg>
+      <PixelSprite id={opponent.id} />
 
       {shaking && (
         <div className="pointer-events-none absolute inset-0 rounded-xl bg-white/30 transition-opacity duration-150" />
@@ -261,7 +303,7 @@ export function UpgradeIcon({ id, color, className = 'h-6 w-6' }: { id: UpgradeI
       {id === 'gravity' && (
         <>
           <path d="M14 5v14M8.5 13.5L14 19l5.5-5.5" stroke={color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M6 23h16" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeDasharray="3 3" />
+          <path d="M6 23h16" stroke={color} strokeWidth="2.2" strokeDasharray="3 3" />
         </>
       )}
       {id === 'score_bumper' && (
