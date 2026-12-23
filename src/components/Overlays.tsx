@@ -55,7 +55,7 @@ export function TitleOverlay({
         </div>
 
         <div className="pt-2 text-xs text-[#8b96c4]">
-          ← → or Z / M Flippers · Space Launch · Esc Pause
+          ← → or Z / M Flippers · Space Launch · A/W/D Nudge · Esc Pause
         </div>
       </div>
     </div>
@@ -464,7 +464,7 @@ export function PauseOverlay({
         </div>
 
         <div className="border-t border-[#252f5b] pt-3 text-xs text-[#8b96c4]">
-          ← → Flippers · Space Launch · W Nudge
+          ← → Flippers · Space Launch · A/W/D Nudge
         </div>
       </div>
     </div>

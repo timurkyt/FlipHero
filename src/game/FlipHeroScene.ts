@@ -8,6 +8,11 @@ import { readRun, writeRun } from './runSave';
 import { ArcadeAudio } from './audio';
 import { PinballPhysics } from './physics';
 import {
+  canManualNudge, FLIPPER_KEYS, getNudgeDirection, getRescueNudge,
+  isRescueCandidate, MANUAL_NUDGE, NUDGE_COOLDOWN_SECONDS,
+  RESCUE_DELAY_SECONDS, type NudgeDirection,
+} from './nudge';
+import {
   archPoint,
   ARCH_RADIUS,
   BALL_RADIUS,
@@ -1586,19 +1591,27 @@ export class FlipHeroScene extends Phaser.Scene {
     }
   }
 
-  public triggerNudge(): void {
-    if (this.mode !== 'PLAYING') return;
-    if (this.nudgeCooldown > 0) return;
+  private canNudge(): boolean {
+    return !!this.physicsEngine && canManualNudge(
+      this.mode === 'PLAYING',
+      this.nudgeCooldown,
+      this.physicsEngine.getBallState(),
+      this.tunnelT !== null || this.miniPodState.phase !== 'off',
+    );
+  }
+
+  public triggerNudge(direction: NudgeDirection = 'up'): void {
+    if (!this.canNudge()) return;
     const b = this.physicsEngine.getBallState();
-    if (b.x > 437) return;
 
     this.audio.unlock();
-    this.nudgeCooldown = 1.6;
-    const sideKick = (Math.random() - 0.5) * 260;
-    this.physicsEngine.applyNudge(sideKick, -420);
+    this.nudgeCooldown = NUDGE_COOLDOWN_SECONDS;
+    this.stillTimer = 0;
+    const { vx, vy } = MANUAL_NUDGE[direction];
+    this.physicsEngine.applyNudge(vx, vy);
     this.audio.playNudge();
     this.cameras.main.shake(120, 0.007);
-    this.spawnFloatingText(b.x, b.y - 26, 'NUDGE!', '#8b96c4', 18);
+    this.spawnFloatingText(b.x, b.y - 26, `NUDGE ${direction === 'left' ? '←' : direction === 'right' ? '→' : '↑'}`, '#8b96c4', 18);
     this.emitSnapshot(true);
   }
 
@@ -2036,7 +2049,8 @@ export class FlipHeroScene extends Phaser.Scene {
       if (this.physicsEngine.isBallInShooter()) this.plungerHeld = true;
     }
 
-    if (e.code === 'ArrowUp' || e.code === 'KeyW') this.triggerNudge();
+    const nudgeDirection = getNudgeDirection(e.code);
+    if (nudgeDirection) this.triggerNudge(nudgeDirection);
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
@@ -2067,11 +2081,7 @@ export class FlipHeroScene extends Phaser.Scene {
     for (const s of this.touchFlippers.values()) {
       if (s === 0) return true;
     }
-    return (
-      this.keysDown.has('ArrowLeft') ||
-      this.keysDown.has('KeyZ') ||
-      this.keysDown.has('KeyA')
-    );
+    return FLIPPER_KEYS[0].some((code) => this.keysDown.has(code));
   }
 
   private isRightPressed(): boolean {
@@ -2079,11 +2089,7 @@ export class FlipHeroScene extends Phaser.Scene {
     for (const s of this.touchFlippers.values()) {
       if (s === 1) return true;
     }
-    return (
-      this.keysDown.has('ArrowRight') ||
-      this.keysDown.has('KeyM') ||
-      this.keysDown.has('KeyD')
-    );
+    return FLIPPER_KEYS[1].some((code) => this.keysDown.has(code));
   }
 
   // ---- VFX Helpers ----
@@ -2410,16 +2416,21 @@ export class FlipHeroScene extends Phaser.Scene {
         }
 
         const b = this.physicsEngine.getBallState();
-        const isStuck = b.x < 437 && b.y > 450 && b.speed < 120;
+        const isStuck = isRescueCandidate(
+          b, [leftDown, rightDown], this.physicsEngine.getFlipperAngles(), this.flipperLength,
+        );
         this.stillTimer = isStuck ? this.stillTimer + rawDt : 0;
-        if (this.stillTimer > 1.2) {
-          this.physicsEngine.applyNudge((Math.random() - 0.5) * 320, -650);
+        if (this.stillTimer > RESCUE_DELAY_SECONDS) {
+          const { vx, vy } = getRescueNudge(b.x);
+          this.physicsEngine.applyNudge(vx, vy);
           this.stillTimer = 0;
           this.audio.playNudge();
-          this.spawnFloatingText(b.x, b.y - 30, 'NUDGE!', '#8b96c4', 18);
+          this.spawnFloatingText(b.x, b.y - 30, 'BALL UNSTUCK', '#8b96c4', 18);
         }
 
         if (b.y > TABLE_H + 34) this.handleBallDrain();
+      } else {
+        this.stillTimer = 0;
       }
     }
 
@@ -3174,7 +3185,7 @@ export class FlipHeroScene extends Phaser.Scene {
       ballInShooter: this.physicsEngine ? this.physicsEngine.isBallInShooter() : false,
       ballSaveActive:
         this.mode === 'PLAYING' && this.ballSaveAvailable && this.ballSaveTimer < 3.8,
-      nudgeReady: this.mode === 'PLAYING' && this.nudgeCooldown <= 0,
+      nudgeReady: this.canNudge(),
       plungerCharge: this.plungerCharge,
       freeSlots: this.currentMaxModules() - this.bumpers.length,
       totalSlots: this.currentMaxModules(),
@@ -3213,7 +3224,7 @@ export interface FlipHeroHandle {
   autoPlaceBumper: () => void;
   selectUpgrade: (index: number) => void;
   triggerLaunch: (power?: number) => void;
-  triggerNudge: () => void;
+  triggerNudge: (direction?: NudgeDirection) => void;
   setLeftFlipper: (pressed: boolean) => void;
   setRightFlipper: (pressed: boolean) => void;
   setPlungerHeld: (held: boolean) => void;
@@ -3260,7 +3271,7 @@ export function createFlipHeroGame(
     autoPlaceBumper: () => scene.autoPlaceBumper(),
     selectUpgrade: (i: number) => scene.selectUpgrade(i),
     triggerLaunch: (power?: number) => scene.triggerLaunch(power),
-    triggerNudge: () => scene.triggerNudge(),
+    triggerNudge: (direction = 'up') => scene.triggerNudge(direction),
     setLeftFlipper: (pressed: boolean) => scene.setExternalFlipper(0, pressed),
     setRightFlipper: (pressed: boolean) => scene.setExternalFlipper(1, pressed),
     setPlungerHeld: (held: boolean) => scene.setPlungerHeld(held),
