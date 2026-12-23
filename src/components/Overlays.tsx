@@ -5,10 +5,14 @@ export function TitleOverlay({
   bestStage,
   bestScore,
   onStart,
+  savedStage,
+  onResume,
 }: {
   bestStage: number;
   bestScore: number;
   onStart: () => void;
+  savedStage: number | null;
+  onResume: () => void;
 }) {
   return (
     <div className="pointer-events-auto absolute inset-0 flex flex-col items-center justify-center bg-[#060914]/70 px-6 text-center">
@@ -19,12 +23,22 @@ export function TitleOverlay({
           Launch, chain bumpers, shatter rival HP, and draft permanent pinball upgrades every stage.
         </p>
 
+        {savedStage !== null && (
+          <button
+            type="button"
+            onClick={onResume}
+            className="h-12 min-w-[200px] cursor-pointer rounded-xl border border-[#2de3e8] px-8 font-display text-xl font-bold text-[#2de3e8] hover:bg-[#2de3e8]/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2de3e8]"
+          >
+            Continue stage {savedStage}
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onStart}
           className="flex h-13 min-w-[200px] cursor-pointer items-center justify-center rounded-xl bg-[#ffb347] px-8 font-display text-2xl font-extrabold tracking-wider text-[#080b18] shadow-[0_10px_30px_rgba(255,179,71,0.35)] transition-transform duration-150 hover:scale-[1.03] hover:brightness-110 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2de3e8]"
         >
-          <span className="whitespace-nowrap">Start Run</span>
+          <span className="whitespace-nowrap">{savedStage === null ? 'Start Run' : 'New Run'}</span>
         </button>
 
         <div className="flex items-center gap-2 text-xs text-[#8b96c4]">

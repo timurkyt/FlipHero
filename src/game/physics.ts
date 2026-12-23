@@ -1,3 +1,4 @@
+import { FIXED_BUMPERS } from './features';
 import {
   Circle,
   Edge,
@@ -9,7 +10,7 @@ import {
   type Contact,
 } from 'planck';
 import {
-  ARCH_CENTER,
+  archDistance,
   BALL_RADIUS,
   FLIPPER_BASE_LENGTH,
   FLIPPER_LEFT_PIVOT,
@@ -202,6 +203,8 @@ export class PinballPhysics {
       userData: { kind: 'podEntry' } as FixtureUserData,
     });
 
+    this.syncBumpers([]);
+
     // Build active Space Cadet triangular slingshot kickers flanking the lower slopes
     for (const sling of SLINGSHOTS) {
       const [p0, p1, p2] = sling.pts;
@@ -393,7 +396,8 @@ export class PinballPhysics {
     }
   }
 
-  public syncBumpers(bumpers: ReadonlyArray<BumperDef>): void {
+  public syncBumpers(placed: ReadonlyArray<BumperDef>): void {
+    const bumpers: ReadonlyArray<BumperDef> = [...FIXED_BUMPERS, ...placed];
     const targetIds = new Set(bumpers.map((b) => b.id));
     for (const [id, entry] of this.bumperBodies.entries()) {
       if (!targetIds.has(id)) {
@@ -537,9 +541,9 @@ export class PinballPhysics {
 
   public setFlippersPressed(leftPressed: boolean, rightPressed: boolean): void {
     // Left flipper: angle decreases when swinging up (-0.55), increases at rest (+0.47)
-    this.flipperJoints[0].setMotorSpeed(leftPressed ? -28 : 16);
+    this.flipperJoints[0].setMotorSpeed(leftPressed ? -31.5 : 16);
     // Right flipper: angle increases when swinging up (+0.55), decreases at rest (-0.47)
-    this.flipperJoints[1].setMotorSpeed(rightPressed ? 28 : -16);
+    this.flipperJoints[1].setMotorSpeed(rightPressed ? 31.5 : -16);
   }
 
   private setupContacts(): void {
@@ -752,7 +756,7 @@ export class PinballPhysics {
         const bp = this.ball.getPosition();
         const bx = m2px(bp.x);
         const by = m2px(bp.y);
-        const distFromCenter = Math.hypot(bx - ARCH_CENTER.x, by - ARCH_CENTER.y);
+        const distFromCenter = archDistance(bx, by);
         const clearedExitLeft = bx < SLIDER_GATE.x2 - 14 && by < 140;
         const droppedIntoDeck = distFromCenter < SHOOTER_INNER_RADIUS - 14 && by < 250;
         if (clearedExitLeft || droppedIntoDeck) {

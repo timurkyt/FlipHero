@@ -74,7 +74,7 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: 22px;
   border: 1.5px solid #c92a36;
   box-shadow: inset 0 0 26px rgba(0, 0, 0, 0.72);
 }
@@ -188,4 +188,57 @@ body,
   background: linear-gradient(180deg, rgba(16, 22, 48, 0.92) 0%, rgba(11, 15, 34, 0.96) 100%);
   border: 1px solid rgba(56, 70, 128, 0.55);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(232, 236, 255, 0.06);
+}
+
+/* ── Arcade room: wall, neon spill and floor behind the machine ── */
+.arcade-backdrop {
+  background:
+    radial-gradient(ellipse 30% 55% at 12% 30%, #ff3d8b2e, transparent 70%),
+    radial-gradient(ellipse 30% 55% at 88% 60%, #2de3e826, transparent 70%),
+    linear-gradient(transparent 80%, #07050f 80%, #1b0f2e 80.4%, #07050f),
+    repeating-linear-gradient(0deg, transparent 0 22px, #00000055 22px 24px),
+    repeating-linear-gradient(90deg, transparent 0 58px, #00000033 58px 60px),
+    #170f29;
+}
+
+/* ── Cabinet body: thick side walls with chasing bulbs ── */
+.table-shell {
+  border: 0 solid transparent;
+  box-shadow:
+    0 0 0 4px #0b0a1c, -18px 0 0 #3b2378, 18px 0 0 #3b2378, -21px 0 0 #c2477e, 21px 0 0 #c2477e,
+    -25px 0 0 #0b0a1c, 25px 0 0 #0b0a1c, 0 0 90px 30px #7b3fd055;
+}
+.table-shell::before,
+.table-shell::after {
+  content: '';
+  position: absolute;
+  top: 30px;
+  bottom: 30px;
+  width: 6px;
+  background: repeating-linear-gradient(#ffe14d 0 6px, transparent 6px 24px);
+  filter: drop-shadow(0 0 5px #ffb347);
+  animation: bulbs 0.9s steps(4) infinite;
+  pointer-events: none;
+}
+.table-shell::before { left: -14px; }
+.table-shell::after { right: -14px; }
+@keyframes bulbs { to { background-position-y: 24px; } }
+@media (prefers-reduced-motion: reduce) {
+  .table-shell::before, .table-shell::after { animation: none; }
+}
+
+/* ── Glass over the playfield: glare and a shaded rim ── */
+.table-glass-sheen {
+  background: linear-gradient(115deg, transparent 18%, #ffffff12 24%, #ffffff05 34%, transparent 35% 72%, #ffffff0a 76%, transparent 80%);
+  box-shadow: inset 0 0 34px 8px #04030cb0;
+  border-radius: inherit;
+}
+
+/* ── Side rails as matching cabinet modules ── */
+.rail-panel {
+  border: 0;
+  border-radius: 0;
+  background: linear-gradient(#c2477e 0 6px, #2b1a52 6px, #140f2e);
+  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px), 0 10px);
+  box-shadow: inset 0 0 0 3px #0b0a1c, inset 0 0 0 6px #5b3aa0;
 }

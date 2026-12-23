@@ -1,3 +1,4 @@
+import { DIVIDERS, FIXED_BUMPERS, tunnelPoint } from './features';
 export type GameMode =
   | 'TITLE'
   | 'LOADOUT'
@@ -109,6 +110,7 @@ export interface HudSnapshot {
   offers: UpgradeOffer[];
   bestStage: number;
   bestScore: number;
+  savedStage: number | null;
   muted: boolean;
   ballInShooter: boolean;
   ballSaveActive: boolean;
@@ -196,7 +198,7 @@ export function getModuleScaleForStage(stage: number): number {
 }
 
 export function getScaledModuleRadius(type: BumperType, stage: number): number {
-  return Math.max(8, Math.round(getModuleRadius(type) * getModuleScaleForStage(stage)));
+  return Math.max(8, Math.round(getModuleRadius(type) * MODULE_SIZE * getModuleScaleForStage(stage)));
 }
 
 export function getMaxModulesForStage(stage: number): number {
@@ -246,6 +248,8 @@ export const GRID_CENTER_X = 223.5;
 export const GRID_ORIGIN_X = PLACE_BOX.x;
 export const GRID_ORIGIN_Y = PLACE_BOX.y;
 export const BUMPER_RADIUS = 19;
+/** Overall size of placeable modules on the deck. */
+export const MODULE_SIZE = 0.65;
 export const TOTAL_GRID_SLOTS = MAX_MODULES;
 
 // Active Space Cadet triangular slingshot kickers (v0 -> v1 is the bouncy diagonal face)
@@ -253,41 +257,27 @@ export const SLINGSHOTS: ReadonlyArray<{
   side: 0 | 1;
   pts: ReadonlyArray<{ x: number; y: number }>;
 }> = [
-  {
-    side: 0,
-    pts: [
-      { x: 60, y: 560 },
-      { x: 122, y: 646 },
-      { x: 54, y: 618 },
-    ],
-  },
-  {
-    side: 1,
-    pts: [
-      { x: 387, y: 560 },
-      { x: 325, y: 646 },
-      { x: 393, y: 618 },
-    ],
-  },
+  // Outer edges stand parallel to the inlane dividers
+  { side: 0, pts: [{ x: 56, y: 578 }, { x: 126, y: 664 }, { x: 56, y: 636 }] },
+  { side: 1, pts: [{ x: 391, y: 578 }, { x: 321, y: 664 }, { x: 391, y: 636 }] },
 ];
 
 // Iconic Upper-Left Raised Space Cadet Mini-Pinball Pod (fixed entry tube + live chamber + smooth curved ramp)
 export const MINI_POD = {
-  cx: 66,
+  cx: 84,
   cy: 342,
-  w: 92,
-  h: 126,
-  // Fixed glowing tube right above the pod — ONLY hitting this tube enters the mini-pinball pod
-  entry: { x: 66, y: 259, r: 15 },
+  w: 46,
+  h: 62,
+  entry: { x: 84, y: 301, r: 8 },
   bumpers: [
-    { x: 46, y: 318, r: 12 },
-    { x: 86, y: 328, r: 12 },
-    { x: 62, y: 368, r: 12 },
+    { x: 75, y: 331, r: 5 },
+    { x: 94, y: 337, r: 5 },
+    { x: 82, y: 356, r: 5 },
   ],
-  // Smooth curved Bézier exit ramp curving down-right into the center playfield feed
-  exitStart: { x: 96, y: 392 },
-  exitCtrl: { x: 132, y: 446 },
-  exitEnd: { x: 170, y: 484 },
+  // Exit tube drops the ball straight down the left wall into the outlane
+  exitStart: { x: 66, y: 362 },
+  exitCtrl: { x: 21, y: 380 },
+  exitEnd: { x: 21, y: 440 },
 };
 
 export function getPodRampPoint(t: number): { x: number; y: number } {
@@ -390,10 +380,18 @@ export function isValidModulePlacement(
 
   // Keep clear of the upper curved shooter inner wall so orbiting balls never clip a module
   if (y < ARCH_CENTER.y + 8) {
-    const distArch = Math.hypot(x - ARCH_CENTER.x, y - ARCH_CENTER.y);
+    const distArch = archDistance(x, y);
     if (distArch > SHOOTER_INNER_RADIUS - radius - 12) {
       return { valid: false, reason: 'arch' };
     }
+  }
+
+  const nearTunnel = Array.from({ length: 13 }, (_, i) => tunnelPoint(i / 12)).some(
+    (p) => Math.hypot(x - p.x, y - p.y) < radius + 26,
+  );
+  const nearFixed = FIXED_BUMPERS.some((b) => Math.hypot(x - b.x, y - b.y) < radius + b.radius + 14);
+  if (nearFixed || nearTunnel || DIVIDERS.some((d) => distToSegment(x, y, d.x1, d.y1, d.x2, d.y2) < radius + 22)) {
+    return { valid: false, reason: 'pod' };
   }
 
   // Keep the mini-pinball pod and the exit chute/mouth completely unobstructed
@@ -433,17 +431,35 @@ export const ARCH_CENTER = { x: 240, y: 250 };
 export const ARCH_RADIUS = 230;
 export const SHOOTER_LANE_WIDTH = 33; // 437..470
 export const SHOOTER_INNER_RADIUS = ARCH_RADIUS - SHOOTER_LANE_WIDTH; // 197
-export const ARCH_SEGMENTS = 36;
+export const ARCH_SEGMENTS = 48;
+/** 2 would be a circle; higher gives the flatter top and soft corners of an app icon. */
+export const ARCH_SQUARENESS = 5;
+
+export function archPoint(r: number, angle: number): { x: number; y: number } {
+  const bend = (v: number) => Math.sign(v) * Math.abs(v) ** (2 / ARCH_SQUARENESS);
+  return { x: ARCH_CENTER.x + r * bend(Math.cos(angle)), y: ARCH_CENTER.y + r * bend(Math.sin(angle)) };
+}
+
+/** Distance from the arch centre in the same shape: equals r everywhere on archPoint(r, a). */
+export function archDistance(x: number, y: number): number {
+  const n = ARCH_SQUARENESS;
+  return (Math.abs(x - ARCH_CENTER.x) ** n + Math.abs(y - ARCH_CENTER.y) ** n) ** (1 / n);
+}
 export const SHOOTER_CURVE_SEGMENTS = 22;
 // Inner shooter curve wraps counter-clockwise from 2π (right side) over the top to 1.38π (left of top center)
-export const SHOOTER_EXIT_ANGLE = Math.PI * 1.38;
+export const SHOOTER_EXIT_ANGLE = Math.PI * 1.47;
+
+/** Where the inner lane wall stops, directly below the outer end, so the gate stands upright. */
+export const SHOOTER_INNER_EXIT_ANGLE =
+  2 * Math.PI -
+  Math.acos(-((ARCH_RADIUS / SHOOTER_INNER_RADIUS) ** (ARCH_SQUARENESS / 2)) * Math.abs(Math.cos(SHOOTER_EXIT_ANGLE)));
 
 export const SLIDER_GATE: WallSeg = {
   // Outer point (retracted pocket on outer arch) -> Inner point (tip of curved shooter divider)
-  x1: ARCH_CENTER.x + ARCH_RADIUS * Math.cos(SHOOTER_EXIT_ANGLE),
-  y1: ARCH_CENTER.y + ARCH_RADIUS * Math.sin(SHOOTER_EXIT_ANGLE),
-  x2: ARCH_CENTER.x + SHOOTER_INNER_RADIUS * Math.cos(SHOOTER_EXIT_ANGLE),
-  y2: ARCH_CENTER.y + SHOOTER_INNER_RADIUS * Math.sin(SHOOTER_EXIT_ANGLE),
+  x1: archPoint(ARCH_RADIUS, SHOOTER_EXIT_ANGLE).x,
+  y1: archPoint(ARCH_RADIUS, SHOOTER_EXIT_ANGLE).y,
+  x2: archPoint(SHOOTER_INNER_RADIUS, SHOOTER_INNER_EXIT_ANGLE).x,
+  y2: archPoint(SHOOTER_INNER_RADIUS, SHOOTER_INNER_EXIT_ANGLE).y,
 };
 
 export function buildTableWalls(): WallSeg[] {
@@ -457,6 +473,7 @@ export function buildTableWalls(): WallSeg[] {
     // Shooter lane floor & right outer wall
     { x1: 437, y1: 780, x2: 470, y2: 780 },
     { x1: 470, y1: 250, x2: 470, y2: 780, isOrbit: true },
+    ...DIVIDERS,
   ];
 
   // Outer semicircular arch
@@ -465,10 +482,10 @@ export function buildTableWalls(): WallSeg[] {
     const b = Math.PI + (Math.PI * (i + 1)) / ARCH_SEGMENTS;
     const isOrbit = a >= SHOOTER_EXIT_ANGLE - 0.05;
     walls.push({
-      x1: ARCH_CENTER.x + ARCH_RADIUS * Math.cos(a),
-      y1: ARCH_CENTER.y + ARCH_RADIUS * Math.sin(a),
-      x2: ARCH_CENTER.x + ARCH_RADIUS * Math.cos(b),
-      y2: ARCH_CENTER.y + ARCH_RADIUS * Math.sin(b),
+      x1: archPoint(ARCH_RADIUS, a).x,
+      y1: archPoint(ARCH_RADIUS, a).y,
+      x2: archPoint(ARCH_RADIUS, b).x,
+      y2: archPoint(ARCH_RADIUS, b).y,
       isOrbit,
     });
   }
@@ -478,13 +495,13 @@ export function buildTableWalls(): WallSeg[] {
   for (let i = 0; i < SHOOTER_CURVE_SEGMENTS; i++) {
     const t0 = i / SHOOTER_CURVE_SEGMENTS;
     const t1 = (i + 1) / SHOOTER_CURVE_SEGMENTS;
-    const a = startAngle + (SHOOTER_EXIT_ANGLE - startAngle) * t0;
-    const b = startAngle + (SHOOTER_EXIT_ANGLE - startAngle) * t1;
+    const a = startAngle + (SHOOTER_INNER_EXIT_ANGLE - startAngle) * t0;
+    const b = startAngle + (SHOOTER_INNER_EXIT_ANGLE - startAngle) * t1;
     walls.push({
-      x1: ARCH_CENTER.x + SHOOTER_INNER_RADIUS * Math.cos(a),
-      y1: ARCH_CENTER.y + SHOOTER_INNER_RADIUS * Math.sin(a),
-      x2: ARCH_CENTER.x + SHOOTER_INNER_RADIUS * Math.cos(b),
-      y2: ARCH_CENTER.y + SHOOTER_INNER_RADIUS * Math.sin(b),
+      x1: archPoint(SHOOTER_INNER_RADIUS, a).x,
+      y1: archPoint(SHOOTER_INNER_RADIUS, a).y,
+      x2: archPoint(SHOOTER_INNER_RADIUS, b).x,
+      y2: archPoint(SHOOTER_INNER_RADIUS, b).y,
       isOrbit: true,
     });
   }

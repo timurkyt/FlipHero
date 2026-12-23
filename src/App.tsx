@@ -27,6 +27,7 @@ import {
 
 const INITIAL_SNAPSHOT: HudSnapshot = {
   mode: 'TITLE',
+  savedStage: null,
   stage: 1,
   isBoss: false,
   score: 0,
@@ -95,6 +96,7 @@ export default function App() {
   }, []);
 
   const handleStart = useCallback(() => handleRef.current?.startRun(), []);
+  const handleResume = useCallback(() => handleRef.current?.resumeRun(), []);
   const handleTitle = useCallback(() => handleRef.current?.goToTitle(), []);
   const handleTogglePause = useCallback(() => handleRef.current?.togglePause(), []);
   const handleToggleMute = useCallback(() => handleRef.current?.toggleMute(), []);
@@ -116,7 +118,7 @@ export default function App() {
   const showRails = snap.mode !== 'TITLE';
 
   return (
-    <main className="arcade-backdrop relative flex h-dvh w-screen flex-col items-center justify-center overflow-hidden lg:flex-row lg:gap-5 lg:px-6 lg:py-4">
+    <main className="arcade-backdrop relative flex h-dvh w-screen flex-col items-center justify-center overflow-hidden lg:flex-row lg:gap-5 lg:px-6 lg:py-1">
       {/* Compact mobile top bar (only during active run / overlays) */}
       {showRails && (
         <MobileTopHud
@@ -140,7 +142,7 @@ export default function App() {
 
       {/* Center Handcrafted Walnut & Brass Pinball Cabinet */}
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 py-1 lg:h-full lg:flex-none lg:p-0">
-        <div className="table-shell relative aspect-[480/820] h-full max-h-[92dvh] max-w-full rounded-xl lg:max-h-[95dvh]">
+        <div className="table-shell relative aspect-[480/820] h-full max-h-full max-w-full rounded-[28px]">
           <div className="table-inner-bezel">
             {/* Isolated Phaser canvas mount */}
             <div ref={mountRef} className="h-full w-full" />
@@ -154,6 +156,8 @@ export default function App() {
                 bestStage={snap.bestStage}
                 bestScore={snap.bestScore}
                 onStart={handleStart}
+                savedStage={snap.savedStage}
+                onResume={handleResume}
               />
             )}
 

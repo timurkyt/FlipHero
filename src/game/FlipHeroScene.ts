@@ -1,8 +1,14 @@
 import Phaser from 'phaser';
+import { FIXED_BUMPERS, FIXED_BUMPER_BONUS, entersTunnel, TUNNEL, tunnelPoint } from './features';
+import { drawOrangeBumper, drawTube, drawPortal, drawPlunger, drawFeatures, drawChamber, drawPixelBumper, drawPixelFlipper } from './pixelMachine';
+import { paintModuleTextures } from './moduleTextures';
+import { paintBackdrop, paintSlingshots } from './pixelBackdrop';
+import { mergeRecords } from './records';
+import { readRun, writeRun } from './runSave';
 import { ArcadeAudio } from './audio';
 import { PinballPhysics } from './physics';
 import {
-  ARCH_CENTER,
+  archPoint,
   ARCH_RADIUS,
   BALL_RADIUS,
   BUMPER_RADIUS,
@@ -16,6 +22,7 @@ import {
   MINI_POD,
   PLACE_BOX,
   SHOOTER_EXIT_ANGLE,
+  SHOOTER_INNER_EXIT_ANGLE,
   SHOOTER_INNER_RADIUS,
   SLIDER_GATE,
   SLINGSHOTS,
@@ -73,6 +80,14 @@ interface ShockRing {
   maxLife: number;
   startScale: number;
   endScale: number;
+}
+
+/** Canvas-arc replacement that follows the squared-off cabinet top. */
+function traceArch(ctx: CanvasRenderingContext2D, r: number, from: number, to: number): void {
+  for (let i = 0; i <= 48; i++) {
+    const p = archPoint(r, from + ((to - from) * i) / 48);
+    ctx.lineTo(p.x, p.y);
+  }
 }
 
 export class FlipHeroScene extends Phaser.Scene {
@@ -163,6 +178,9 @@ export class FlipHeroScene extends Phaser.Scene {
   private stageDamage = 0;
   private isNewBestStage = false;
   private isNewBestScore = false;
+  private tunnelT: number | null = null;
+  private fixedPulse = new Map<number, number>();
+  private savedStage: number | null = readRun()?.stage ?? null;
 
   // Input State
   private keysDown = new Set<string>();
@@ -286,8 +304,7 @@ export class FlipHeroScene extends Phaser.Scene {
       const rBulb = isOrbit
         ? (ARCH_RADIUS + SHOOTER_INNER_RADIUS) / 2
         : ARCH_RADIUS - 14;
-      const bx = ARCH_CENTER.x + rBulb * Math.cos(angle);
-      const by = ARCH_CENTER.y + rBulb * Math.sin(angle);
+      const { x: bx, y: by } = archPoint(rBulb, angle);
       const dot = this.add.circle(bx, by, isOrbit ? 2.7 : 3.6, 0xffd27a, 0.35).setDepth(3);
       this.archBulbs.push({ x: bx, y: by, dot, angle });
     }
@@ -413,7 +430,7 @@ export class FlipHeroScene extends Phaser.Scene {
     const releasePointer = (pointer: Phaser.Input.Pointer) => {
       this.touchFlippers.delete(pointer.id);
       if (this.plungerHeld && this.physicsEngine.isBallInShooter()) {
-        const power = Math.max(0.78, this.plungerCharge);
+        const power = 0.4 + 0.6 * this.plungerCharge;
         this.plungerHeld = false;
         this.triggerLaunch(power);
       }
@@ -424,6 +441,9 @@ export class FlipHeroScene extends Phaser.Scene {
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
     window.addEventListener('blur', this.boundBlur);
+    const onPageHide = () => this.commitRecords();
+    window.addEventListener('pagehide', onPageHide);
+    this.events.once('destroy', () => window.removeEventListener('pagehide', onPageHide));
     const canvas = this.game.canvas;
     canvas.addEventListener('wheel', this.boundWheel, { passive: false });
 
@@ -457,7 +477,7 @@ export class FlipHeroScene extends Phaser.Scene {
       // Clip interior art to main playfield chamber
       ctx.save();
       ctx.beginPath();
-      ctx.arc(ARCH_CENTER.x, ARCH_CENTER.y, ARCH_RADIUS - 3, Math.PI, Math.PI * 2);
+      traceArch(ctx, ARCH_RADIUS - 3, Math.PI, Math.PI * 2);
       ctx.lineTo(437, 660);
       ctx.lineTo(307, 725);
       ctx.lineTo(307, 820);
@@ -467,690 +487,9 @@ export class FlipHeroScene extends Phaser.Scene {
       ctx.closePath();
       ctx.clip();
 
-      // 2. Cosmic deep-space nebula glow (warm burgundy-russet right deck & cool indigo left)
-      const nebRight = ctx.createRadialGradient(388, 128, 6, 388, 128, 155);
-      nebRight.addColorStop(0, 'rgba(255, 226, 198, 0.24)');
-      nebRight.addColorStop(0.22, 'rgba(186, 78, 56, 0.22)');
-      nebRight.addColorStop(0.55, 'rgba(102, 42, 68, 0.14)');
-      nebRight.addColorStop(1, 'rgba(16, 24, 53, 0)');
-      ctx.fillStyle = nebRight;
-      ctx.fillRect(0, 0, TABLE_W, TABLE_H);
+      paintBackdrop(ctx, TABLE_W, TABLE_H);
 
-      const nebLeft = ctx.createRadialGradient(78, 220, 8, 78, 220, 175);
-      nebLeft.addColorStop(0, 'rgba(116, 76, 210, 0.2)');
-      nebLeft.addColorStop(0.5, 'rgba(42, 92, 196, 0.1)');
-      nebLeft.addColorStop(1, 'rgba(16, 24, 53, 0)');
-      ctx.fillStyle = nebLeft;
-      ctx.fillRect(0, 0, TABLE_W, TABLE_H);
-
-      // 3. Distant starfield specks (deterministic pseudo-random so it stays crisp)
-      const hash = (n: number) => {
-        const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-        return s - Math.floor(s);
-      };
-      for (let i = 0; i < 150; i++) {
-        const sx = hash(i * 3.1) * 437;
-        const sy = hash(i * 5.7) * TABLE_H;
-        const r = hash(i * 7.3) > 0.86 ? 1.55 : 0.85;
-        const tint =
-          i % 5 === 0 ? 'rgba(130, 228, 255,' : i % 7 === 0 ? 'rgba(255, 214, 150,' : 'rgba(235, 242, 255,';
-        ctx.fillStyle = `${tint}${(0.16 + hash(i * 11.9) * 0.42).toFixed(2)})`;
-        ctx.beginPath();
-        ctx.arc(sx, sy, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // 4. Space Cadet branching electric cyan energy veins radiating across the deck
-      const drawEnergyVein = (
-        x0: number,
-        y0: number,
-        angle: number,
-        steps: number,
-        stepLen: number,
-        seed: number,
-        alpha: number,
-        width: number
-      ) => {
-        ctx.strokeStyle = `rgba(68, 206, 255, ${alpha})`;
-        ctx.lineWidth = width;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        let x = x0;
-        let y = y0;
-        let a = angle;
-        ctx.moveTo(x, y);
-        for (let i = 1; i <= steps; i++) {
-          const jitter = (hash(seed + i * 17.3) - 0.5) * 0.55;
-          a += jitter;
-          const len = stepLen * (0.72 + hash(seed + i * 29.1) * 0.55);
-          x += Math.cos(a) * len;
-          y += Math.sin(a) * len;
-          ctx.lineTo(x, y);
-          if (i % 3 === 0 && width >= 1.2) {
-            ctx.stroke();
-            const branchAngle = a + (hash(seed + i * 41.7) > 0.5 ? 0.65 : -0.65);
-            drawEnergyVein(x, y, branchAngle, 3, stepLen * 0.72, seed + i * 97, alpha * 0.68, width * 0.6);
-            ctx.beginPath();
-            ctx.strokeStyle = `rgba(68, 206, 255, ${alpha})`;
-            ctx.lineWidth = width;
-            ctx.moveTo(x, y);
-          }
-        }
-        ctx.stroke();
-      };
-
-      const ringX = 223.5;
-      const ringY = 572;
-      drawEnergyVein(ringX, ringY, -Math.PI * 0.5, 11, 28, 11, 0.16, 1.8);
-      drawEnergyVein(ringX, ringY, -Math.PI * 0.78, 9, 27, 23, 0.14, 1.5);
-      drawEnergyVein(ringX, ringY, -Math.PI * 0.22, 9, 27, 37, 0.14, 1.5);
-      drawEnergyVein(ringX, ringY, Math.PI * 0.12, 7, 24, 51, 0.13, 1.3);
-      drawEnergyVein(ringX, ringY, Math.PI * 0.88, 7, 24, 67, 0.13, 1.3);
-      drawEnergyVein(ringX, ringY, Math.PI * 0.34, 6, 22, 83, 0.12, 1.2);
-      drawEnergyVein(ringX, ringY, Math.PI * 0.66, 6, 22, 99, 0.12, 1.2);
-
-      // 5. Violet-purple striped Space Cadet chevron accent along upper-left shoulder
-      ctx.save();
-      ctx.translate(22, 245);
-      ctx.rotate(-0.18);
-      for (let i = 0; i < 6; i++) {
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(130, 88, 208, 0.34)' : 'rgba(182, 146, 246, 0.2)';
-        ctx.beginPath();
-        ctx.moveTo(0, i * 24);
-        ctx.lineTo(14, i * 24 - 8);
-        ctx.lineTo(14, i * 24 + 5);
-        ctx.lineTo(0, i * 24 + 13);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.restore();
-
-      // 6. Painted crimson rocket flame stripe with electric blue triangles beside shooter wall
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(415, 290);
-      ctx.lineTo(426, 360);
-      ctx.lineTo(419, 355);
-      ctx.lineTo(425, 438);
-      ctx.lineTo(414, 424);
-      ctx.lineTo(412, 505);
-      ctx.lineTo(401, 468);
-      ctx.lineTo(395, 496);
-      ctx.lineTo(397, 392);
-      ctx.lineTo(404, 342);
-      ctx.closePath();
-      const flameGrad = ctx.createLinearGradient(400, 290, 422, 505);
-      flameGrad.addColorStop(0, 'rgba(220, 48, 58, 0.42)');
-      flameGrad.addColorStop(0.55, 'rgba(196, 36, 48, 0.34)');
-      flameGrad.addColorStop(1, 'rgba(148, 24, 38, 0.16)');
-      ctx.fillStyle = flameGrad;
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 118, 92, 0.3)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      [338, 378, 418, 456].forEach((ty, idx) => {
-        ctx.fillStyle = idx % 2 === 0 ? 'rgba(42, 102, 232, 0.5)' : 'rgba(66, 208, 255, 0.4)';
-        ctx.beginPath();
-        ctx.moveTo(408, ty);
-        ctx.lineTo(415, ty + 14);
-        ctx.lineTo(402, ty + 12);
-        ctx.closePath();
-        ctx.fill();
-      });
-      ctx.restore();
-
-      // 7. Gunmetal & crimson double pinstripe framing the upper arch
-      ctx.strokeStyle = 'rgba(201, 42, 54, 0.4)';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(ARCH_CENTER.x, ARCH_CENTER.y, SHOOTER_INNER_RADIUS - 10, Math.PI, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(104, 212, 255, 0.22)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(ARCH_CENTER.x, ARCH_CENTER.y, SHOOTER_INNER_RADIUS - 15, Math.PI, Math.PI * 2);
-      ctx.stroke();
-
-      // Small yellow chevron mission markers leading up from Mission Ring into bumper deck
-      const drawTinyArrow = (ax: number, ay: number, ang: number, color: string) => {
-        ctx.save();
-        ctx.translate(ax, ay);
-        ctx.rotate(ang);
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.moveTo(0, -6);
-        ctx.lineTo(5.5, 5);
-        ctx.lineTo(0, 2.5);
-        ctx.lineTo(-5.5, 5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      };
-      drawTinyArrow(148, 504, -0.58, 'rgba(130, 198, 255, 0.62)');
-      drawTinyArrow(196, 501, -0.22, 'rgba(244, 210, 68, 0.52)');
-      drawTinyArrow(251, 501, 0.22, 'rgba(244, 210, 68, 0.52)');
-      drawTinyArrow(299, 504, 0.58, 'rgba(136, 224, 96, 0.55)');
-
-      // 9. Iconic Space Cadet Center Mission Ring at (223.5, 572)
-      ctx.save();
-      ctx.translate(ringX, ringY);
-
-      // Outer dark gunmetal bezel ring
-      const outerBezel = ctx.createRadialGradient(0, 0, 44, 0, 0, 74);
-      outerBezel.addColorStop(0, 'rgba(22, 34, 72, 0.85)');
-      outerBezel.addColorStop(0.75, 'rgba(14, 20, 44, 0.88)');
-      outerBezel.addColorStop(1, 'rgba(9, 14, 33, 0)');
-      ctx.fillStyle = outerBezel;
-      ctx.beginPath();
-      ctx.arc(0, 0, 74, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = 'rgba(72, 92, 138, 0.48)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, 67, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Crackling electric cyan plasma core
-      const plasma = ctx.createRadialGradient(0, 0, 3, 0, 0, 46);
-      plasma.addColorStop(0, 'rgba(146, 240, 255, 0.92)');
-      plasma.addColorStop(0.32, 'rgba(42, 178, 232, 0.78)');
-      plasma.addColorStop(0.75, 'rgba(24, 96, 148, 0.62)');
-      plasma.addColorStop(1, 'rgba(10, 34, 68, 0.85)');
-      ctx.fillStyle = plasma;
-      ctx.beginPath();
-      ctx.arc(0, 0, 44, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Hairline branching plasma bolts inside core
-      ctx.strokeStyle = 'rgba(10, 28, 56, 0.65)';
-      ctx.lineWidth = 1.25;
-      for (let i = 0; i < 8; i++) {
-        const ba = (i * Math.PI) / 4 + 0.18;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(ba) * 8, Math.sin(ba) * 8);
-        const mx = Math.cos(ba + 0.12) * 24;
-        const my = Math.sin(ba + 0.12) * 24;
-        ctx.lineTo(mx, my);
-        ctx.lineTo(Math.cos(ba - 0.08) * 41, Math.sin(ba - 0.08) * 41);
-        ctx.stroke();
-      }
-      ctx.strokeStyle = 'rgba(218, 252, 255, 0.52)';
-      ctx.lineWidth = 0.85;
-      for (let i = 0; i < 6; i++) {
-        const ba = (i * Math.PI) / 3 + 0.4;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(ba) * 10, Math.sin(ba) * 10);
-        ctx.lineTo(Math.cos(ba - 0.15) * 25, Math.sin(ba - 0.15) * 25);
-        ctx.lineTo(Math.cos(ba + 0.05) * 39, Math.sin(ba + 0.05) * 39);
-        ctx.stroke();
-      }
-
-      // 18 outer recessed royal-blue lamp sockets (lit live in renderWorld)
-      for (let i = 0; i < 18; i++) {
-        const a = -Math.PI / 2 + (i * Math.PI * 2) / 18;
-        const lx = Math.cos(a) * 56;
-        const ly = Math.sin(a) * 56;
-        ctx.fillStyle = '#090d22';
-        ctx.beginPath();
-        ctx.arc(lx, ly, 7.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#182b9c';
-        ctx.beginPath();
-        ctx.arc(lx, ly, 5.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // 8 inner recessed orange/amber thruster lamp sockets (lit live in renderWorld)
-      for (let i = 0; i < 8; i++) {
-        const a = -Math.PI / 2 + (i * Math.PI * 2) / 8;
-        const lx = Math.cos(a) * 33;
-        const ly = Math.sin(a) * 33;
-        ctx.fillStyle = '#0b1024';
-        ctx.beginPath();
-        ctx.arc(lx, ly, 5.8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#7c3412';
-        ctx.beginPath();
-        ctx.arc(lx, ly, 4.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Center ruby core jewel housing
-      ctx.fillStyle = '#120810';
-      ctx.beginPath();
-      ctx.arc(0, 0, 8.6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#8b1620';
-      ctx.beginPath();
-      ctx.arc(0, 0, 6.2, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.restore();
-
-      // 10. Dramatic Space Cadet Royal-Violet Multi-Spike Starburst Crest between the flippers
-      ctx.save();
-      ctx.translate(223.5, 738);
-      const burstGrad = ctx.createRadialGradient(0, -8, 12, 0, -24, 150);
-      burstGrad.addColorStop(0, '#9b6ee8');
-      burstGrad.addColorStop(0.45, '#7244b8');
-      burstGrad.addColorStop(0.9, '#4c2685');
-      burstGrad.addColorStop(1, '#31155c');
-      ctx.fillStyle = burstGrad;
-
-      const spikes: Array<[number, number]> = [
-        [-138, 22],
-        [-74, -18],
-        [-106, -98],
-        [-48, -44],
-        [-46, -138],
-        [-18, -56],
-        [0, -148],
-        [18, -56],
-        [46, -138],
-        [48, -44],
-        [106, -98],
-        [74, -18],
-        [138, 22],
-        [82, 54],
-        [0, 74],
-        [-82, 54],
-      ];
-      ctx.beginPath();
-      ctx.moveTo(spikes[0][0], spikes[0][1]);
-      for (let i = 1; i < spikes.length; i++) {
-        ctx.lineTo(spikes[i][0], spikes[i][1]);
-      }
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.strokeStyle = 'rgba(206, 174, 255, 0.42)';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-
-      // Subtle inner violet sheen lines on the center spikes
-      ctx.fillStyle = 'rgba(176, 134, 252, 0.32)';
-      ctx.beginPath();
-      ctx.moveTo(-12, -46);
-      ctx.lineTo(0, -134);
-      ctx.lineTo(12, -46);
-      ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(-48, -36);
-      ctx.lineTo(-42, -120);
-      ctx.lineTo(-22, -46);
-      ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(48, -36);
-      ctx.lineTo(42, -120);
-      ctx.lineTo(22, -46);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-
-      // 11. Painted Copper/Orange Metallic Thruster Arms flanking the lower slopes
-      const drawThrusterArm = (side: -1 | 1) => {
-        ctx.save();
-        const sx = side === -1 ? 18 : 429;
-        const ex = side === -1 ? 132 : 315;
-        ctx.beginPath();
-        ctx.moveTo(sx, 672);
-        ctx.lineTo(ex, 728);
-        ctx.lineTo(ex - side * 8, 744);
-        ctx.lineTo(sx, 692);
-        ctx.closePath();
-        const cg = ctx.createLinearGradient(sx, 672, ex, 740);
-        cg.addColorStop(0, '#727e96');
-        cg.addColorStop(0.32, '#c8723a');
-        cg.addColorStop(0.7, '#d9884a');
-        cg.addColorStop(1, '#8c4420');
-        ctx.fillStyle = cg;
-        ctx.fill();
-        ctx.strokeStyle = '#381e12';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        // Dark ruby lamp socket on thruster shoulder
-        ctx.fillStyle = '#4f0c14';
-        ctx.beginPath();
-        ctx.arc(side === -1 ? 104 : 343, 712, 6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#9aa6bd';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-        ctx.restore();
-      };
-      drawThrusterArm(-1);
-      drawThrusterArm(1);
-
-      // 12. Painted Red-Trimmed Electric Slingshot Decals with blue plasma arcs above the inlanes
-      const drawSlingshotDecal = (side: -1 | 1) => {
-        ctx.save();
-        const pts: Array<[number, number]> =
-          side === -1
-            ? [
-                [60, 560],
-                [122, 646],
-                [54, 618],
-              ]
-            : [
-                [387, 560],
-                [325, 646],
-                [393, 618],
-              ];
-        // Outer crimson rubber border
-        ctx.beginPath();
-        ctx.moveTo(pts[0][0], pts[0][1]);
-        ctx.lineTo(pts[1][0], pts[1][1]);
-        ctx.lineTo(pts[2][0], pts[2][1]);
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(18, 22, 42, 0.88)';
-        ctx.fill();
-        ctx.strokeStyle = '#d62e3c';
-        ctx.lineWidth = 4.5;
-        ctx.lineJoin = 'round';
-        ctx.stroke();
-        ctx.strokeStyle = '#ff98a0';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        // Electric blue plasma core inside decal
-        ctx.save();
-        ctx.clip();
-        const cx = (pts[0][0] + pts[1][0] + pts[2][0]) / 3;
-        const cy = (pts[0][1] + pts[1][1] + pts[2][1]) / 3;
-        const pg = ctx.createRadialGradient(cx, cy, 2, cx, cy, 42);
-        pg.addColorStop(0, 'rgba(204, 244, 255, 0.95)');
-        pg.addColorStop(0.35, 'rgba(56, 152, 255, 0.72)');
-        pg.addColorStop(1, 'rgba(14, 22, 52, 0)');
-        ctx.fillStyle = pg;
-        ctx.fillRect(0, 540, TABLE_W, 130);
-
-        // Crackling lightning bolts
-        ctx.strokeStyle = 'rgba(235, 250, 255, 0.92)';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(cx - side * 12, cy - 22);
-        ctx.lineTo(cx + side * 4, cy - 5);
-        ctx.lineTo(cx - side * 5, cy + 4);
-        ctx.lineTo(cx + side * 16, cy + 20);
-        ctx.moveTo(cx - side * 18, cy + 12);
-        ctx.lineTo(cx, cy + 2);
-        ctx.lineTo(cx + side * 10, cy - 14);
-        ctx.stroke();
-        ctx.restore();
-
-        // Metallic screw caps at triangle corners
-        pts.forEach(([px, py]) => {
-          ctx.fillStyle = '#dce4f5';
-          ctx.beginPath();
-          ctx.arc(px, py, 3.2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#394257';
-          ctx.beginPath();
-          ctx.arc(px, py, 1.3, 0, Math.PI * 2);
-          ctx.fill();
-        });
-        ctx.restore();
-      };
-      drawSlingshotDecal(-1);
-      drawSlingshotDecal(1);
-
-      // Yellow Space Cadet drop-lane warning arrows & green glow strips flanking slingshots
-      const drawDropArrow = (ax: number, ay: number) => {
-        ctx.fillStyle = '#e8df2a';
-        ctx.beginPath();
-        ctx.moveTo(ax, ay + 9);
-        ctx.lineTo(ax - 6, ay - 3);
-        ctx.lineTo(ax + 6, ay - 3);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(255, 255, 190, 0.7)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      };
-      drawDropArrow(30, 626);
-      drawDropArrow(417, 626);
-
-      // Subtle green-amber launch accent pads below slingshots
-      const drawSidePad = (x0: number, y0: number, x1: number, y1: number) => {
-        ctx.strokeStyle = 'rgba(130, 224, 90, 0.25)';
-        ctx.lineWidth = 6;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x1, y1);
-        ctx.stroke();
-      };
-      drawSidePad(46, 650, 88, 672);
-      drawSidePad(401, 650, 359, 672);
-
-      // 13. Gunmetal dark apron plates under drain slopes
-      ctx.fillStyle = 'rgba(14, 18, 32, 0.88)';
-      ctx.beginPath();
-      ctx.moveTo(0, 668);
-      ctx.lineTo(140, 734);
-      ctx.lineTo(140, 820);
-      ctx.lineTo(0, 820);
-      ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(437, 668);
-      ctx.lineTo(307, 734);
-      ctx.lineTo(307, 820);
-      ctx.lineTo(437, 820);
-      ctx.closePath();
-      ctx.fill();
-
-      // Subtle brushed steel & crimson apron accent stripes
-      ctx.strokeStyle = 'rgba(201, 42, 54, 0.42)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(8, 686);
-      ctx.lineTo(126, 742);
-      ctx.moveTo(429, 686);
-      ctx.lineTo(321, 742);
-      ctx.stroke();
-
-      // Brushed metal rivets on apron
-      [
-        [24, 712],
-        [68, 734],
-        [114, 756],
-        [413, 712],
-        [369, 734],
-        [323, 756],
-      ].forEach(([rx, ry]) => {
-        ctx.fillStyle = '#737f96';
-        ctx.beginPath();
-        ctx.arc(rx, ry, 2.7, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#e6eeff';
-        ctx.beginPath();
-        ctx.arc(rx - 0.7, ry - 0.7, 0.9, 0, Math.PI * 2);
-        ctx.fill();
-      });
-
-      // 13b. Authentic Space Cadet rich sci-fi clutter & pinball furniture
-      // Swirling black-hole vortex on lower-right apron
-      ctx.save();
-      ctx.translate(394, 782);
-      ctx.strokeStyle = 'rgba(204, 218, 255, 0.48)';
-      for (let arm = 0; arm < 5; arm++) {
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        for (let t = 0.2; t < 3.4; t += 0.14) {
-          const r = t * 7.2;
-          const a = arm * ((Math.PI * 2) / 5) + t * 1.45;
-          const px = Math.cos(a) * r;
-          const py = Math.sin(a) * r;
-          if (t === 0.2) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.stroke();
-      }
-      ctx.fillStyle = '#070a18';
-      ctx.beginPath();
-      ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // Tiny retro purple astronaut silhouette on lower-left apron
-      ctx.save();
-      ctx.translate(46, 774);
-      ctx.rotate(-0.22);
-      ctx.fillStyle = '#b97ef5';
-      ctx.beginPath();
-      ctx.arc(0, -14, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#25173c';
-      ctx.beginPath();
-      ctx.ellipse(2, -14.5, 4.2, 3, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#a264df';
-      this.roundRectPath(ctx, -6.5, -6, 13, 16, 4);
-      ctx.fill();
-      ctx.strokeStyle = '#c898fa';
-      ctx.lineWidth = 4;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-6, -3);
-      ctx.lineTo(-14, -9);
-      ctx.moveTo(6, -3);
-      ctx.lineTo(13, 3);
-      ctx.moveTo(-3.5, 10);
-      ctx.lineTo(-7, 20);
-      ctx.moveTo(3.5, 10);
-      ctx.lineTo(9, 18);
-      ctx.stroke();
-      ctx.restore();
-
-      // Painted crimson REPLAY / RE-DEPLOY arcs beside flipper apron edges
-      ctx.fillStyle = 'rgba(235, 62, 82, 0.72)';
-      ctx.font = '800 8.5px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.save();
-      ctx.translate(118, 792);
-      ctx.rotate(0.42);
-      ctx.fillText('REPLAY', 0, 0);
-      ctx.restore();
-      ctx.save();
-      ctx.translate(329, 792);
-      ctx.rotate(-0.42);
-      ctx.fillText('DEPLOY', 0, 0);
-      ctx.restore();
-
-      // Glowing yellow/amber side-lane kickback arrows
-      ctx.fillStyle = 'rgba(255, 178, 52, 0.78)';
-      ctx.beginPath();
-      ctx.moveTo(26, 560);
-      ctx.lineTo(35, 588);
-      ctx.lineTo(17, 588);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255, 224, 72, 0.75)';
-      ctx.beginPath();
-      ctx.moveTo(421, 560);
-      ctx.lineTo(430, 588);
-      ctx.lineTo(412, 588);
-      ctx.closePath();
-      ctx.fill();
-
-      // Painted upper-left "FUEL" yellow-orange-magenta arrow chute exiting the Mini-Pod
-      ctx.save();
-      ctx.translate(132, 434);
-      ctx.rotate(0.76);
-      const fg = ctx.createLinearGradient(0, -18, 0, 40);
-      fg.addColorStop(0, 'rgba(255, 210, 52, 0.75)');
-      fg.addColorStop(0.5, 'rgba(255, 92, 52, 0.72)');
-      fg.addColorStop(1, 'rgba(220, 68, 220, 0.78)');
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.moveTo(-11, -18);
-      ctx.lineTo(11, -18);
-      ctx.lineTo(11, 22);
-      ctx.lineTo(20, 22);
-      ctx.lineTo(0, 44);
-      ctx.lineTo(-20, 22);
-      ctx.lineTo(-11, 22);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#090d20';
-      ctx.font = '800 8px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText('FUEL', 0, 8);
-      ctx.restore();
-
-      // Painted upper-deck planet & glowing nebula disc inside shooter arch
-      ctx.save();
-      const pl = ctx.createRadialGradient(368, 128, 2, 372, 134, 18);
-      pl.addColorStop(0, '#ffeec9');
-      pl.addColorStop(0.45, '#5da8ff');
-      pl.addColorStop(1, 'rgba(24, 52, 120, 0)');
-      ctx.fillStyle = pl;
-      ctx.beginPath();
-      ctx.arc(372, 134, 18, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(218, 204, 255, 0.36)';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.ellipse(372, 134, 24, 6, -0.35, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-
-      // Upper arch metallic drop-targets & red/yellow/blue marker lights
-      [
-        [152, 108, '#ff4d5a'],
-        [176, 98, '#ffe14d'],
-        [200, 92, '#38f59a'],
-        [248, 92, '#38f59a'],
-        [272, 98, '#ffe14d'],
-        [296, 108, '#ff4d5a'],
-      ].forEach(([tx, ty, col]) => {
-        ctx.fillStyle = '#1d243b';
-        ctx.fillRect(Number(tx) - 7, Number(ty) - 4, 14, 8);
-        ctx.fillStyle = String(col);
-        ctx.fillRect(Number(tx) - 5, Number(ty) - 2, 10, 4);
-      });
-
-      // Faint stencil labels on Center Mission Ring
-      ctx.fillStyle = 'rgba(182, 214, 255, 0.42)';
-      ctx.font = '700 8px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText('GRAVITY WELL', 223.5, 592);
-      ctx.fillText('PROGRESS', 223.5, 650);
-
-      // Right-deck HYPER / BOOST target lights beside flame stripe
-      [
-        [374, 344, '#38f59a'],
-        [374, 366, '#ffe14d'],
-        [374, 388, '#ff7a3a'],
-        [374, 410, '#c084fc'],
-        [374, 432, '#2de3e8'],
-      ].forEach(([lx, ly, col]) => {
-        ctx.fillStyle = '#10152a';
-        ctx.beginPath();
-        ctx.arc(Number(lx), Number(ly), 6.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = String(col);
-        ctx.globalAlpha = 0.65;
-        ctx.beginPath();
-        ctx.arc(Number(lx), Number(ly), 4.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-      });
-
-      // Faint cosmic enamel surface grain
-      for (let i = 0; i < 480; i++) {
-        const gxPx = hash(i * 13.7) * 436;
-        const gyPx = hash(i * 19.3) * TABLE_H;
-        ctx.fillStyle = `rgba(210, 226, 255, ${(hash(i * 23.1) * 0.028).toFixed(3)})`;
-        ctx.fillRect(gxPx, gyPx, 1.3, 1.3);
-      }
+      paintSlingshots(ctx);
 
       ctx.restore();
 
@@ -1164,15 +503,8 @@ export class FlipHeroScene extends Phaser.Scene {
       ctx.fillStyle = laneGrad;
       ctx.beginPath();
       ctx.rect(437, 250, 33, 530);
-      ctx.arc(ARCH_CENTER.x, ARCH_CENTER.y, ARCH_RADIUS, Math.PI * 2, SHOOTER_EXIT_ANGLE, true);
-      ctx.arc(
-        ARCH_CENTER.x,
-        ARCH_CENTER.y,
-        SHOOTER_INNER_RADIUS,
-        SHOOTER_EXIT_ANGLE,
-        Math.PI * 2,
-        false
-      );
+      traceArch(ctx, ARCH_RADIUS, Math.PI * 2, SHOOTER_EXIT_ANGLE);
+      traceArch(ctx, SHOOTER_INNER_RADIUS, SHOOTER_INNER_EXIT_ANGLE, Math.PI * 2);
       ctx.closePath();
       ctx.fill();
 
@@ -1181,14 +513,7 @@ export class FlipHeroScene extends Phaser.Scene {
       ctx.beginPath();
       ctx.moveTo(453.5, 760);
       ctx.lineTo(453.5, 250);
-      ctx.arc(
-        ARCH_CENTER.x,
-        ARCH_CENTER.y,
-        (ARCH_RADIUS + SHOOTER_INNER_RADIUS) / 2,
-        Math.PI * 2,
-        SHOOTER_EXIT_ANGLE,
-        true
-      );
+      traceArch(ctx, (ARCH_RADIUS + SHOOTER_INNER_RADIUS) / 2, Math.PI * 2, SHOOTER_EXIT_ANGLE);
       ctx.stroke();
 
       // Yellow/crimson painted guide markers inside lower shooter chute
@@ -1254,11 +579,7 @@ export class FlipHeroScene extends Phaser.Scene {
     }
 
     // 3 Retro Space Cadet Domed Mushroom Pop Bumper Caps + 2 Special Modules (Boost Pad & Warp Tube)
-    this.makeBumperTexture('bumper-s', '#d92638', '#1f50c8', '#2de3e8', 'SCORE');
-    this.makeBumperTexture('bumper-m', '#f0711c', '#9e2620', '#ffb347', 'MULT');
-    this.makeBumperTexture('bumper-c', '#7c3aed', '#e5a910', '#ffe14d', 'CRIT');
-    this.makeBoostPadTexture('bumper-b');
-    this.makeWarpTubeTexture('bumper-t');
+    paintModuleTextures(this.textures);
 
     if (!this.textures.exists('particle-dot')) {
       const tex = this.textures.createCanvas('particle-dot', 32, 32)!;
@@ -1324,241 +645,8 @@ export class FlipHeroScene extends Phaser.Scene {
     ctx.closePath();
   }
 
-  private makeBumperTexture(
-    key: string,
-    wedgeColor: string,
-    centerDeep: string,
-    glowAccent: string,
-    label: string
-  ): void {
-    if (this.textures.exists(key)) return;
-    const size = 96;
-    const tex = this.textures.createCanvas(key, size, size)!;
-    const ctx = tex.getContext();
-    const cx = size / 2;
-    const cy = size / 2;
 
-    // 1. Cast dark steel skirt base shadow & outer chrome bumper rim
-    ctx.fillStyle = '#090d1f';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 46.5, 0, Math.PI * 2);
-    ctx.fill();
 
-    const skirtGrad = ctx.createRadialGradient(cx - 8, cy - 8, 22, cx, cy, 46);
-    skirtGrad.addColorStop(0, glowAccent);
-    skirtGrad.addColorStop(0.75, '#4b556b');
-    skirtGrad.addColorStop(1, '#1b2236');
-    ctx.fillStyle = skirtGrad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 44.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 2. Classic Space Cadet radial white-and-color wedge mushroom cap
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, 40.5, 0, Math.PI * 2);
-    ctx.clip();
-
-    const wedgeCount = 12;
-    for (let i = 0; i < wedgeCount; i++) {
-      const a0 = -Math.PI / 2 + (i * Math.PI * 2) / wedgeCount;
-      const a1 = a0 + (Math.PI * 2) / wedgeCount;
-      ctx.fillStyle = i % 2 === 0 ? '#f4f7fc' : wedgeColor;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.arc(cx, cy, 42, a0, a1);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // Subtle 3D mushroom cap lighting over the radial wedges
-    const domeShade = ctx.createRadialGradient(cx - 10, cy - 12, 8, cx, cy, 42);
-    domeShade.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
-    domeShade.addColorStop(0.65, 'rgba(0, 0, 0, 0.04)');
-    domeShade.addColorStop(1, 'rgba(10, 14, 30, 0.56)');
-    ctx.fillStyle = domeShade;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 42, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // Crisp gunmetal outer cap ring
-    ctx.strokeStyle = '#1b2238';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 40.5, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // 3. Recessed glossy jewel dome center disc
-    ctx.fillStyle = '#0a0e22';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 24.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    const jewel = ctx.createRadialGradient(cx - 5, cy - 7, 2, cx, cy, 23);
-    jewel.addColorStop(0, '#ffffff');
-    jewel.addColorStop(0.22, glowAccent);
-    jewel.addColorStop(0.75, centerDeep);
-    jewel.addColorStop(1, '#0b1024');
-    ctx.fillStyle = jewel;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 22.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Crisp white specular ring on mushroom cap
-    ctx.strokeStyle = 'rgba(255,255,255,0.62)';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 35.5, Math.PI * 1.16, Math.PI * 1.82);
-    ctx.stroke();
-
-    // Crisp dark pill/shadow backing behind text for high readability on glossy jewel
-    ctx.fillStyle = 'rgba(8, 12, 26, 0.72)';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 18.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Inner glowing rim
-    ctx.strokeStyle = glowAccent;
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 22.5, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // High-contrast label
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 12.5px "Barlow Condensed", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    if (label === 'MULT') {
-      ctx.fillText('MULT', cx, cy - 3);
-      ctx.fillStyle = '#ffe14d';
-      ctx.font = '700 8.5px "JetBrains Mono", monospace';
-      ctx.fillText('+0.1', cx, cy + 8.5);
-    } else if (label === 'CRIT') {
-      ctx.fillText('CRIT', cx, cy - 3);
-      ctx.fillStyle = '#ffe14d';
-      ctx.font = '700 9px "JetBrains Mono", monospace';
-      ctx.fillText('2×', cx, cy + 8.5);
-    } else {
-      ctx.fillStyle = '#b9f6ff';
-      ctx.fillText('SCORE', cx, cy + 1);
-    }
-
-    tex.refresh();
-  }
-
-  private makeBoostPadTexture(key: string): void {
-    if (this.textures.exists(key)) return;
-    const size = 96;
-    const tex = this.textures.createCanvas(key, size, size)!;
-    const ctx = tex.getContext();
-    const cx = size / 2;
-    const cy = size / 2;
-
-    // Angled metal track housing pointing right (+X so rotation aligns to aim angle)
-    ctx.fillStyle = '#0a1622';
-    this.roundRectPath(ctx, 10, 14, 76, 68, 16);
-    ctx.fill();
-
-    const grad = ctx.createLinearGradient(12, cy, 84, cy);
-    grad.addColorStop(0, '#103b48');
-    grad.addColorStop(0.5, '#197565');
-    grad.addColorStop(1, '#26d68c');
-    ctx.fillStyle = grad;
-    this.roundRectPath(ctx, 14, 18, 68, 60, 12);
-    ctx.fill();
-
-    ctx.strokeStyle = '#62ffbb';
-    ctx.lineWidth = 2.6;
-    this.roundRectPath(ctx, 14, 18, 68, 60, 12);
-    ctx.stroke();
-
-    // Triple racing chevron arrows pointing right (+X)
-    [28, 46, 64].forEach((ox, i) => {
-      ctx.strokeStyle = i === 2 ? '#ffffff' : i === 1 ? '#b2ffdb' : '#58f5a8';
-      ctx.lineWidth = 5;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(ox - 8, cy - 16);
-      ctx.lineTo(ox + 7, cy);
-      ctx.lineTo(ox - 8, cy + 16);
-      ctx.stroke();
-    });
-
-    tex.refresh();
-  }
-
-  private makeWarpTubeTexture(key: string): void {
-    if (this.textures.exists(key)) return;
-    const size = 96;
-    const tex = this.textures.createCanvas(key, size, size)!;
-    const ctx = tex.getContext();
-    const cx = size / 2;
-    const cy = size / 2;
-
-    // Outer gunmetal & violet chrome collar
-    ctx.fillStyle = '#120a24';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 46, 0, Math.PI * 2);
-    ctx.fill();
-
-    const rim = ctx.createRadialGradient(cx - 8, cy - 8, 8, cx, cy, 45);
-    rim.addColorStop(0, '#f3d9ff');
-    rim.addColorStop(0.42, '#9a54f5');
-    rim.addColorStop(0.84, '#431a85');
-    rim.addColorStop(1, '#180c30');
-    ctx.fillStyle = rim;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 43, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Inner swirling portal vortex hole
-    const hole = ctx.createRadialGradient(cx, cy, 2, cx, cy, 31);
-    hole.addColorStop(0, '#ffffff');
-    hole.addColorStop(0.28, '#d9a4ff');
-    hole.addColorStop(0.62, '#5a1eb5');
-    hole.addColorStop(1, '#09061a');
-    ctx.fillStyle = hole;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 31, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Vortex spiral arms
-    ctx.strokeStyle = 'rgba(235, 200, 255, 0.85)';
-    ctx.lineWidth = 2.6;
-    ctx.lineCap = 'round';
-    for (let arm = 0; arm < 3; arm++) {
-      ctx.beginPath();
-      for (let t = 0.25; t < 2.2; t += 0.14) {
-        const r = t * 12;
-        const a = arm * ((Math.PI * 2) / 3) + t * 1.9;
-        const px = cx + Math.cos(a) * r;
-        const py = cy + Math.sin(a) * r;
-        if (t === 0.25) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.stroke();
-    }
-
-    // 6 amber/violet portal collar rivets
-    for (let i = 0; i < 6; i++) {
-      const a = (i * Math.PI) / 3;
-      ctx.fillStyle = i % 2 === 0 ? '#ffe14d' : '#62f2ff';
-      ctx.beginPath();
-      ctx.arc(cx + Math.cos(a) * 37, cy + Math.sin(a) * 37, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.fillStyle = '#09061a';
-    ctx.font = '800 10px "Barlow Condensed", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('WARP', cx, cy + 1);
-
-    tex.refresh();
-  }
 
   private resetWorldObjectsForTitle(): void {
     this.bumpers = [];
@@ -1599,7 +687,7 @@ export class FlipHeroScene extends Phaser.Scene {
       if (existing) {
         existing.def = def;
         existing.container.setPosition(def.x, def.y);
-        existing.halo.setDisplaySize(def.radius * 4.2, def.radius * 4.2);
+        existing.halo.setDisplaySize(def.radius * 2.6, def.radius * 2.6);
         existing.cap.setDisplaySize(def.radius * 2.15, def.radius * 2.15);
         existing.flash.setRadius(def.radius + 1);
         if (def.type === 'b') {
@@ -1631,7 +719,7 @@ export class FlipHeroScene extends Phaser.Scene {
 
       const halo = this.add
         .image(0, 0, 'particle-dot')
-        .setDisplaySize(def.radius * 4.2, def.radius * 4.2)
+        .setDisplaySize(def.radius * 2.6, def.radius * 2.6)
         .setTint(color)
         .setAlpha(0.32)
         .setBlendMode(Phaser.BlendModes.ADD);
@@ -2067,6 +1155,7 @@ export class FlipHeroScene extends Phaser.Scene {
     this.selectedBumperId = null;
     this.hoveredPos = null;
     this.mode = 'READY';
+    this.saveRun();
     this.emitSnapshot(true);
   }
 
@@ -2291,6 +1380,8 @@ export class FlipHeroScene extends Phaser.Scene {
   // ---- Public Controller Methods ----
 
   public startRun(): void {
+    this.commitRecords();
+    this.clearRun();
     this.audio.unlock();
     this.stage = 1;
     this.score = 0;
@@ -2343,12 +1434,16 @@ export class FlipHeroScene extends Phaser.Scene {
     this.ballSprite.setVisible(true);
     this.ballShadow.setVisible(true);
     this.updateGravity();
+    this.tunnelT = null;
+    this.ballSprite.setVisible(true);
+    this.ballShadow.setVisible(true);
     this.physicsEngine.spawnBall();
     this.mode = 'LOADOUT';
     this.emitSnapshot(true);
   }
 
   public goToTitle(): void {
+    this.commitRecords();
     this.mode = 'TITLE';
     this.plungerHeld = false;
     this.plungerCharge = 0;
@@ -2462,7 +1557,7 @@ export class FlipHeroScene extends Phaser.Scene {
     if (held) {
       this.plungerHeld = true;
     } else if (this.plungerHeld) {
-      const power = Math.max(0.78, this.plungerCharge);
+      const power = 0.4 + 0.6 * this.plungerCharge;
       this.plungerHeld = false;
       this.triggerLaunch(power);
     }
@@ -2541,6 +1636,7 @@ export class FlipHeroScene extends Phaser.Scene {
 
     this.updateGravity();
     this.spawnBall();
+    this.saveRun();
   }
 
   private updateGravity(): void {
@@ -2548,7 +1644,41 @@ export class FlipHeroScene extends Phaser.Scene {
     this.physicsEngine.setGravityPx(g);
   }
 
+  /** Swallows a ball shot at the mouth and spits it out at the top, faster. */
+  private stepTunnel(dt: number): void {
+    if (this.tunnelT === null) {
+      if (this.miniPodState.phase !== 'off' || !entersTunnel(this.physicsEngine.getBallState())) return;
+      this.tunnelT = 0;
+      this.physicsEngine.setBallSuspended(true);
+      this.ballSprite.setVisible(false);
+      this.ballShadow.setVisible(false);
+      this.audio.playBumper('t', this.combo, false);
+      return;
+    }
+    this.tunnelT += dt / TUNNEL.seconds;
+    if (this.tunnelT < 1) return;
+    this.tunnelT = null;
+    this.trailHistory.length = 0;
+    this.ballSprite.setVisible(true);
+    this.ballShadow.setVisible(true);
+    const { x, y } = tunnelPoint(1);
+    this.physicsEngine.teleportAndLaunch(x, y, -520, -60);
+    this.audio.playWarpExit();
+    this.spawnBurst(x, y, 0xffc44d, 18, true);
+
+    this.combo = Math.min(5, Math.round((this.combo + 0.15) * 100) / 100);
+    this.peakCombo = Math.max(this.peakCombo, this.combo);
+    const dmg = Math.round((40 + this.base * 0.6) * this.mult * this.combo);
+    this.score += dmg;
+    this.hp = Math.max(0, this.hp - dmg);
+    this.spawnFloatingText(x, y + 26, `ROCKET TUNNEL +${dmg}`, '#ffc44d', 16);
+    if (this.hp <= 0) this.triggerStageClear();
+  }
+
   private spawnBall(): void {
+    this.tunnelT = null;
+    this.ballSprite?.setVisible(true);
+    this.ballShadow?.setVisible(true);
     this.physicsEngine.spawnBall();
     this.trailHistory.length = 0;
     this.mode = 'READY';
@@ -2623,11 +1753,13 @@ export class FlipHeroScene extends Phaser.Scene {
   }
 
   private handleBumperHit(bumperId: number, nx: number, ny: number): void {
+    const fixed = FIXED_BUMPERS.find((b) => b.id === bumperId);
     const vis = this.bumperVisuals.get(bumperId);
-    if (!vis) return;
-    const def = vis.def;
+    const def = fixed ?? vis?.def;
+    if (!def) return;
 
-    vis.pulse = 1;
+    if (vis) vis.pulse = 1;
+    else this.fixedPulse.set(bumperId, 1);
     this.idleTime = 0;
     this.combo = Math.min(5, Math.round((this.combo + 0.1) * 10) / 10);
     if (this.combo > this.peakCombo) this.peakCombo = this.combo;
@@ -2644,7 +1776,7 @@ export class FlipHeroScene extends Phaser.Scene {
     this.totalHits += 1;
 
     const hitBase = (def.type === 's' ? 35 : def.type === 'c' ? 28 : 18) + this.base;
-    const dmg = Math.round(hitBase * this.mult * this.combo * (isCrit ? 2 : 1));
+    const dmg = Math.round(hitBase * this.mult * this.combo * (isCrit ? 2 : 1) * (fixed ? FIXED_BUMPER_BONUS : 1));
 
     if (def.type === 'm') {
       this.mult = Math.round((this.mult + 0.1) * 10) / 10;
@@ -2734,6 +1866,7 @@ export class FlipHeroScene extends Phaser.Scene {
   private openShop(): void {
     this.mode = 'SHOP';
     this.currentOffers = this.buildUpgradeOffers();
+    this.saveRun();
     this.emitSnapshot(true);
   }
 
@@ -2766,13 +1899,65 @@ export class FlipHeroScene extends Phaser.Scene {
     }
   }
 
+  /** Safe to call repeatedly: also covers runs abandoned before game over. */
+  private commitRecords(): void {
+    const next = mergeRecords({ bestStage: this.bestStage, bestScore: this.bestScore }, this.stage, this.score);
+    this.isNewBestStage = next.isNewBestStage;
+    this.isNewBestScore = next.isNewBestScore;
+    this.bestStage = next.bestStage;
+    this.bestScore = next.bestScore;
+    if (next.isNewBestStage || next.isNewBestScore) this.saveRecords();
+  }
+
+  private saveRun(): void {
+    writeRun({
+      stage: this.stage, score: this.score, coins: this.coins, base: this.base, mult: this.mult,
+      critChance: this.critChance, maxBalls: this.maxBalls, gravityMult: this.gravityMult,
+      flipperLength: this.flipperLength, peakCombo: this.peakCombo, totalCrits: this.totalCrits,
+      totalHits: this.totalHits, lastScaleTier: this.lastScaleTier,
+      nextBumperId: this.nextBumperId, nextWarpPairId: this.nextWarpPairId,
+      bumpers: this.bumpers,
+      upgrades: [...this.acquiredMap].map(([id, u]) => [id, u.count]),
+      offers: this.mode === 'SHOP' ? this.currentOffers : [],
+    });
+    this.savedStage = this.stage;
+  }
+
+  private clearRun(): void {
+    writeRun(null);
+    this.savedStage = null;
+  }
+
+  public resumeRun(): void {
+    const save = readRun();
+    if (!save) return;
+    this.startRun();
+    const { upgrades, offers, bumpers, ...stats } = save;
+    Object.assign(this, stats);
+    this.bumpers = bumpers;
+    for (const [id, count] of upgrades) {
+      const def = UPGRADE_CATALOG.find((u) => u.id === id);
+      if (def) this.acquiredMap.set(id, { def, count });
+    }
+    this.selectedShopType = null;
+    this.physicsEngine.setFlipperLength(this.flipperLength);
+    this.physicsEngine.syncBumpers(this.bumpers);
+    this.rebuildBumperVisuals();
+    this.setupStage();
+    if (offers.length) {
+      // Restore the same draft so reloading cannot reroll it.
+      this.hp = 0;
+      this.currentOffers = offers;
+      this.mode = 'SHOP';
+      this.saveRun();
+    }
+    this.emitSnapshot(true);
+  }
+
   private triggerGameOver(): void {
+    this.clearRun();
     this.mode = 'GAME_OVER';
-    this.isNewBestStage = this.stage > this.bestStage;
-    this.isNewBestScore = this.score > this.bestScore;
-    if (this.isNewBestStage) this.bestStage = this.stage;
-    if (this.isNewBestScore) this.bestScore = this.score;
-    if (this.isNewBestStage || this.isNewBestScore) this.saveRecords();
+    this.commitRecords();
     this.audio.playGameOver();
     this.emitSnapshot(true);
   }
@@ -2805,7 +1990,10 @@ export class FlipHeroScene extends Phaser.Scene {
     }
 
     if (this.mode === 'TITLE') {
-      if (e.code === 'Enter' || e.code === 'Space') this.startRun();
+      if (e.code === 'Enter' || e.code === 'Space') {
+        if (this.savedStage) this.resumeRun();
+        else this.startRun();
+      }
       return;
     }
 
@@ -2858,7 +2046,7 @@ export class FlipHeroScene extends Phaser.Scene {
       this.plungerHeld &&
       this.physicsEngine.isBallInShooter()
     ) {
-      const power = Math.max(0.78, this.plungerCharge);
+      const power = 0.4 + 0.6 * this.plungerCharge;
       this.plungerHeld = false;
       this.triggerLaunch(power);
     }
@@ -2870,6 +2058,8 @@ export class FlipHeroScene extends Phaser.Scene {
     this.extLeftPressed = false;
     this.extRightPressed = false;
     this.plungerHeld = false;
+    // Never let a live ball drain while the player is looking elsewhere.
+    if (!this.arranging && (this.mode === 'READY' || this.mode === 'PLAYING')) this.togglePause();
   }
 
   private isLeftPressed(): boolean {
@@ -3023,7 +2213,7 @@ export class FlipHeroScene extends Phaser.Scene {
       this.screenFlashRect.setAlpha(this.screenFlashAlpha);
     }
 
-    this.plungerReleaseBounce = Math.max(0, this.plungerReleaseBounce - rawDt * 6);
+    this.plungerReleaseBounce = Math.max(0, this.plungerReleaseBounce - rawDt * 2.4);
     this.gateFlash = Math.max(0, this.gateFlash - rawDt * 3.5);
     this.flipperFlash[0] = Math.max(0, this.flipperFlash[0] - rawDt * 5);
     this.flipperFlash[1] = Math.max(0, this.flipperFlash[1] - rawDt * 5);
@@ -3201,11 +2391,13 @@ export class FlipHeroScene extends Phaser.Scene {
         }
       }
 
+      if (this.mode === 'PLAYING') this.stepTunnel(rawDt);
+
       if (this.miniPodState.phase !== 'off' && this.mode === 'PLAYING') {
         this.stepMiniPod(rawDt);
       }
 
-      if (this.mode === 'PLAYING' && this.miniPodState.phase === 'off') {
+      if (this.mode === 'PLAYING' && this.miniPodState.phase === 'off' && this.tunnelT === null) {
         this.idleTime += rawDt;
         if (this.idleTime > 2) {
           this.combo = Math.max(1, this.combo - 0.5 * rawDt);
@@ -3278,11 +2470,11 @@ export class FlipHeroScene extends Phaser.Scene {
       pod.bx += pod.vx * dt;
       pod.by += pod.vy * dt;
 
-      const ballR = 7.5;
-      const minX = MINI_POD.cx - MINI_POD.w / 2 + 8 + ballR;
-      const maxX = MINI_POD.cx + MINI_POD.w / 2 - 8 - ballR;
-      const minY = MINI_POD.cy - MINI_POD.h / 2 + 8 + ballR;
-      const maxY = MINI_POD.cy + MINI_POD.h / 2 - 8 - ballR;
+      const ballR = 5;
+      const minX = MINI_POD.cx - MINI_POD.w / 2 + 4 + ballR;
+      const maxX = MINI_POD.cx + MINI_POD.w / 2 - 4 - ballR;
+      const minY = MINI_POD.cy - MINI_POD.h / 2 + 4 + ballR;
+      const maxY = MINI_POD.cy + MINI_POD.h / 2 - 4 - ballR;
 
       if (pod.bx < minX) {
         pod.bx = minX;
@@ -3362,7 +2554,7 @@ export class FlipHeroScene extends Phaser.Scene {
         this.ballSprite.setVisible(true);
         this.ballShadow.setVisible(true);
         // Smoothly roll out along the curved ramp's exact down-right tangent straight into flipper range
-        this.physicsEngine.teleportAndLaunch(MINI_POD.exitEnd.x, MINI_POD.exitEnd.y, 205, 205);
+        this.physicsEngine.teleportAndLaunch(MINI_POD.exitEnd.x, MINI_POD.exitEnd.y, 0, 180);
         this.spawnRing(MINI_POD.exitEnd.x, MINI_POD.exitEnd.y, 0xc084fc, 0.2, 1.15, 0.3);
         this.spawnBurst(MINI_POD.exitEnd.x, MINI_POD.exitEnd.y, 0xe8d9ff, 12, false);
         this.spawnFloatingText(MINI_POD.exitEnd.x, MINI_POD.exitEnd.y - 22, 'POD EXIT!', '#d8b4fe', 16);
@@ -3379,87 +2571,33 @@ export class FlipHeroScene extends Phaser.Scene {
     const px = MINI_POD.cx - MINI_POD.w / 2;
     const py = MINI_POD.cy - MINI_POD.h / 2;
 
-    // 1. Curved striped purple-and-lavender exit habitrail ramp matching getPodRampPoint(t)
-    const steps = 10;
-    pg.lineStyle(22, 0x3b1f6e, active ? 0.92 : 0.34);
-    pg.beginPath();
-    for (let i = 0; i <= steps; i++) {
-      const p = getPodRampPoint(i / steps);
-      if (i === 0) pg.moveTo(p.x, p.y);
-      else pg.lineTo(p.x, p.y);
-    }
-    pg.strokePath();
+    drawTube(pg, getPodRampPoint, this.ambientTime);
+    drawPortal(pg, MINI_POD.exitEnd, 9, this.ambientTime);
+    drawChamber(pg, px, py, MINI_POD.w, MINI_POD.h, MINI_POD.entry, this.ambientTime, active);
 
-    pg.lineStyle(16, 0x9b6ee8, active ? 0.88 : 0.28);
-    pg.beginPath();
-    for (let i = 0; i <= steps; i++) {
-      const p = getPodRampPoint(i / steps);
-      if (i === 0) pg.moveTo(p.x, p.y);
-      else pg.lineTo(p.x, p.y);
-    }
-    pg.strokePath();
-
-    for (let i = 1; i <= 4; i++) {
-      const p = getPodRampPoint(i / 5);
-      pg.fillStyle(0xe8d9ff, active ? 0.82 : 0.34);
-      pg.fillCircle(p.x, p.y, 3.6);
-    }
-
-    // 2. Raised translucent purple glass pod housing (always visible, brighter when ball is inside)
-    pg.fillStyle(0x1f113d, active ? 0.86 : 0.34);
-    pg.fillRoundedRect(px - 3, py - 3, MINI_POD.w + 6, MINI_POD.h + 6, 22);
-    pg.fillStyle(0x5b379f, active ? 0.68 : 0.26);
-    pg.fillRoundedRect(px, py, MINI_POD.w, MINI_POD.h, 20);
-    pg.lineStyle(3, 0xd8b4fe, active ? 0.95 : 0.48);
-    pg.strokeRoundedRect(px, py, MINI_POD.w, MINI_POD.h, 20);
-    pg.lineStyle(1.4, 0x62d4ff, active ? 0.8 : 0.34);
-    pg.strokeRoundedRect(px + 5, py + 5, MINI_POD.w - 10, MINI_POD.h - 10, 15);
-
-    // 3. Dedicated glowing Pod Entry Tube right above the box (ONLY way to enter the mini-pinball pod!)
-    const ex = MINI_POD.entry.x;
-    const ey = MINI_POD.entry.y;
-    const er = MINI_POD.entry.r;
-    const pulseWave = 0.55 + 0.45 * Math.sin(this.ambientTime * 5);
-    pg.fillStyle(0xc084fc, active ? 0.42 : 0.2 + pulseWave * 0.16);
-    pg.fillCircle(ex, ey, er + 6);
-    pg.fillStyle(0x190b36, 0.94);
-    pg.fillCircle(ex, ey, er);
-    pg.lineStyle(2.6, active ? 0xffe14d : 0xe8b4ff, active ? 1 : 0.78 + pulseWave * 0.22);
-    pg.strokeCircle(ex, ey, er);
-    pg.fillStyle(0xd8b4fe, 0.65);
-    pg.fillCircle(ex, ey, er * 0.48);
-    // Crisp downward chevron arrow pointing into the pod
-    pg.lineStyle(2.4, 0xffffff, 0.85);
-    pg.lineBetween(ex - 5, ey - 2, ex, ey + 4);
-    pg.lineBetween(ex + 5, ey - 2, ex, ey + 4);
-    // Connecting chute neck into top of pod
-    pg.lineStyle(12, 0x3b1f6e, 0.7);
-    pg.lineBetween(ex, ey + er - 2, ex, py + 4);
-
-    // 4. 3 miniature blue-and-white Space Cadet wedge bumpers (semi-transparent when idle)
-    for (let i = 0; i < MINI_POD.bumpers.length; i++) {
-      const mb = MINI_POD.bumpers[i];
+    MINI_POD.bumpers.forEach((mb, i) => {
       const pulse = active ? pod.bumperPulse[i] : 0;
-      const r = mb.r + pulse * 4;
-      pg.fillStyle(pulse > 0.1 ? 0xffffff : 0x2659d8, active ? 0.96 : 0.46);
-      pg.fillCircle(mb.x, mb.y, r);
-      pg.lineStyle(2.5, 0xf2f7ff, active ? 0.95 : 0.56);
-      pg.strokeCircle(mb.x, mb.y, r - 1);
-      pg.fillStyle(pulse > 0.1 ? 0xffe14d : 0x4ae3ff, active ? 1 : 0.52);
-      pg.fillCircle(mb.x, mb.y, r * 0.48);
+      drawPixelBumper(pg, mb.x, mb.y, mb.r + pulse * 4, pulse > 0.1, active ? 1 : 0.85);
+    });
+
+    drawFeatures(pg, this.ambientTime, this.tunnelT);
+    for (const b of FIXED_BUMPERS) {
+      const pulse = this.fixedPulse.get(b.id) ?? 0;
+      drawOrangeBumper(pg, b.x, b.y, b.radius + pulse * 3, pulse > 0.3);
+      this.fixedPulse.set(b.id, Math.max(0, pulse - 0.08));
     }
 
     if (!active) return;
 
     // 5. Standout solar-gold mini-ball bouncing inside pod / sliding down the curved ramp
     pg.fillStyle(0xff8c1a, 0.45);
-    pg.fillCircle(pod.bx, pod.by, 12.5);
+    pg.fillCircle(pod.bx, pod.by, 8);
     pg.fillStyle(0x4f1200, 0.95);
-    pg.fillCircle(pod.bx, pod.by, 8.2);
+    pg.fillCircle(pod.bx, pod.by, 5.5);
     pg.fillStyle(0xffb72b, 1);
-    pg.fillCircle(pod.bx, pod.by, 7.2);
+    pg.fillCircle(pod.bx, pod.by, 4.8);
     pg.fillStyle(0xfff59d, 0.95);
-    pg.fillCircle(pod.bx - 1.8, pod.by - 2, 3.2);
+    pg.fillCircle(pod.bx - 1.8, pod.by - 2, 2);
   }
 
   private updateEffects(dt: number): void {
@@ -3699,52 +2837,6 @@ export class FlipHeroScene extends Phaser.Scene {
     const litInnerCount = Math.round(dmgFrac * 8);
     const activeOuter = Math.floor(Math.min(18, Math.max(1, (this.combo - 1) * 4.5)));
 
-    // 18 outer royal-blue mission lamps chase & light up with combo
-    for (let i = 0; i < 18; i++) {
-      const a = -Math.PI / 2 + (i * Math.PI * 2) / 18;
-      const lx = ringX + Math.cos(a) * 56;
-      const ly = ringY + Math.sin(a) * 56;
-      const chase = Math.sin(this.ambientTime * (4.2 + this.combo * 1.4) - i * 0.55) > 0.55;
-      const comboLit = this.combo >= 1.25 && i < activeOuter;
-      if (this.mode === 'STAGE_CLEAR') {
-        const flash = Math.sin(this.ambientTime * 22 + i) > 0;
-        g.fillStyle(flash ? 0xffe14d : 0x2de3e8, flash ? 0.98 : 0.72);
-        g.fillCircle(lx, ly, flash ? 5.6 : 4.8);
-      } else if (comboLit || chase) {
-        const bright = comboLit ? (this.combo >= 3.5 ? 0x62f2ff : 0x3b7aff) : 0x2e64f5;
-        g.fillStyle(bright, comboLit ? 0.95 : 0.76);
-        g.fillCircle(lx, ly, comboLit ? 5.4 : 4.8);
-        if (comboLit) {
-          g.fillStyle(0xd8f3ff, 0.72);
-          g.fillCircle(lx - 1.2, ly - 1.2, 2);
-        }
-      }
-    }
-
-    // 8 inner orange/amber thruster lamps progress with rival damage
-    for (let i = 0; i < 8; i++) {
-      const a = -Math.PI / 2 + (i * Math.PI * 2) / 8;
-      const lx = ringX + Math.cos(a) * 33;
-      const ly = ringY + Math.sin(a) * 33;
-      const lit = i < litInnerCount || this.mode === 'STAGE_CLEAR';
-      if (lit) {
-        g.fillStyle(0xff8c24, 0.95);
-        g.fillCircle(lx, ly, 4.7);
-        g.fillStyle(0xffe188, 0.85);
-        g.fillCircle(lx - 0.9, ly - 0.9, 1.9);
-      } else if (i === litInnerCount && Math.sin(this.ambientTime * 8) > 0) {
-        g.fillStyle(0xd45b18, 0.8);
-        g.fillCircle(lx, ly, 4.2);
-      }
-    }
-
-    // Center ruby core jewel pulse
-    const rubyGlow = 0.58 + 0.35 * Math.sin(this.ambientTime * (3.2 + this.combo));
-    g.fillStyle(this.combo >= 3 ? 0xff4252 : 0xd62436, rubyGlow);
-    g.fillCircle(ringX, ringY, 6.2);
-    g.fillStyle(0xffb5bd, rubyGlow * 0.7);
-    g.fillCircle(ringX - 1.5, ringY - 1.5, 2.2);
-
     // Yellow Bonus / Ball-Save circular lamp nested inside the violet starburst crest
     const saveActive =
       this.mode === 'PLAYING' && this.ballSaveAvailable && this.ballSaveTimer < 3.8;
@@ -3782,26 +2874,7 @@ export class FlipHeroScene extends Phaser.Scene {
       }
     }
 
-    // Gunmetal coiled spring plunger with red/amber striker cap
-    const compressPx = this.plungerCharge * 18 - this.plungerReleaseBounce * 6;
-    const plungerTopY = 768 + compressPx;
-    const plungerBottomY = 814;
-    const coils = 5;
-    g.lineStyle(2.8, this.plungerCharge > 0.4 ? 0xffa64d : 0x8e9bb2, 0.95);
-    g.beginPath();
-    g.moveTo(453.5, plungerBottomY);
-    for (let i = 0; i < coils; i++) {
-      const t = (i + 0.5) / coils;
-      const cy = plungerBottomY - (plungerBottomY - plungerTopY) * t;
-      const cx = i % 2 === 0 ? 444 : 463;
-      g.lineTo(cx, cy);
-    }
-    g.lineTo(453.5, plungerTopY);
-    g.strokePath();
-    g.fillStyle(this.plungerCharge > 0.2 ? 0xff5a36 : 0xc92a36, 1);
-    g.fillRoundedRect(442, plungerTopY - 4, 23, 8, 3);
-    g.lineStyle(1, 0xe8effc, 0.85);
-    g.strokeRoundedRect(442, plungerTopY - 4, 23, 8, 3);
+    drawPlunger(g, this.plungerCharge, this.plungerReleaseBounce);
 
     // Drain slopes rendered before table rails so side walls (x=10 / x=437) cleanly cap the outer ends
     for (const seg of this.tableWalls) {
@@ -3834,8 +2907,8 @@ export class FlipHeroScene extends Phaser.Scene {
       drawSlopeBar(FLIPPER_PIVOT_RADIUS + 4.2, 0, 4, 0x040610, 0.62);
       drawSlopeBar(FLIPPER_PIVOT_RADIUS + 2.0, 0, 0, 0xb5121d, 1);
       drawSlopeBar(FLIPPER_PIVOT_RADIUS + 0.8, 0, -0.4, 0xff5a5f, 1);
-      drawSlopeBar(FLIPPER_PIVOT_RADIUS - 2.5, 0, 0.4, 0xc9d3e8, 1);
-      drawSlopeBar(FLIPPER_PIVOT_RADIUS - 3.1, 0, -0.3, 0xf8f6f0, 1);
+      drawSlopeBar(FLIPPER_PIVOT_RADIUS - 2.5, 0, 0.4, 0x4a3a8c, 1);
+      drawSlopeBar(FLIPPER_PIVOT_RADIUS - 6, 0, -0.3, 0x2b2158, 1);
       // Bright specular strip right along the top rolling edge meeting the flipper pivot cap cleanly
       const specHalf = FLIPPER_PIVOT_RADIUS - 1.4;
       g.lineStyle(2, 0xffffff, 0.92);
@@ -4057,41 +3130,7 @@ export class FlipHeroScene extends Phaser.Scene {
   ): void {
     const tipX = px + dir * len * Math.cos(angle);
     const tipY = py + dir * len * Math.sin(angle);
-    const rPivot = FLIPPER_PIVOT_RADIUS;
-    const rTip = FLIPPER_THICKNESS - 1.2;
-
-    const nx = -dir * Math.sin(angle);
-    const ny = dir * Math.cos(angle);
-
-    const drawTaperedCapsule = (
-      ox: number,
-      oy: number,
-      pad: number,
-      fill: number,
-      alpha: number
-    ) => {
-      fg.fillStyle(fill, alpha);
-      fg.fillCircle(px + ox, py + oy, rPivot + pad);
-      fg.fillCircle(tipX + ox, tipY + oy, rTip + pad);
-      fg.beginPath();
-      fg.moveTo(px + ox + nx * (rPivot + pad), py + oy + ny * (rPivot + pad));
-      fg.lineTo(px + ox - nx * (rPivot + pad), py + oy - ny * (rPivot + pad));
-      fg.lineTo(tipX + ox - nx * (rTip + pad), tipY + oy - ny * (rTip + pad));
-      fg.lineTo(tipX + ox + nx * (rTip + pad), tipY + oy + ny * (rTip + pad));
-      fg.closePath();
-      fg.fillPath();
-    };
-
-    drawTaperedCapsule(1, 5, 2.2, 0x040610, 0.62);
-    drawTaperedCapsule(0, 0, 2.0, flash > 0.1 ? 0xffa6ab : 0xb5121d, 1);
-    drawTaperedCapsule(0, -0.4, 0.8, flash > 0.1 ? 0xffcdd0 : 0xff5a5f, 1);
-    drawTaperedCapsule(0, 0.4, -2.5, 0xc9d3e8, 1);
-    drawTaperedCapsule(0, -0.3, -3.1, 0xf8f6f0, 1);
-    // Brass inlay pivot ring & specular core highlight
-    fg.lineStyle(2, 0xffffff, 0.92);
-    fg.lineBetween(px + nx * -1.4, py + ny * -1.4, tipX + nx * -1.0, tipY + ny * -1.0);
-    fg.lineStyle(1.4, 0xd9b382, 0.65);
-    fg.strokeCircle(px, py, 3.8);
+    drawPixelFlipper(fg, px, py, tipX, tipY, FLIPPER_PIVOT_RADIUS, FLIPPER_THICKNESS - 1.2, flash > 0.1);
   }
 
   private emitSnapshot(force: boolean): void {
@@ -4129,6 +3168,7 @@ export class FlipHeroScene extends Phaser.Scene {
       upgrades,
       offers: this.currentOffers,
       bestStage: this.bestStage,
+      savedStage: this.savedStage,
       bestScore: this.bestScore,
       muted: this.audio.isMuted(),
       ballInShooter: this.physicsEngine ? this.physicsEngine.isBallInShooter() : false,
@@ -4161,6 +3201,7 @@ export class FlipHeroScene extends Phaser.Scene {
 
 export interface FlipHeroHandle {
   startRun: () => void;
+  resumeRun: () => void;
   goToTitle: () => void;
   togglePause: () => void;
   toggleMute: () => void;
@@ -4207,6 +3248,7 @@ export function createFlipHeroGame(
 
   return {
     startRun: () => scene.startRun(),
+    resumeRun: () => scene.resumeRun(),
     goToTitle: () => scene.goToTitle(),
     togglePause: () => scene.togglePause(),
     toggleMute: () => scene.toggleMute(),
