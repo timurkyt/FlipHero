@@ -109,3 +109,13 @@ Read-only review of `timurkyt/FlipHero` at main commit `b1f2b72211f89d5ea2289c00
 Milestone 1 should be a validation and improvement pass over the existing physics, not a new game scaffold. First establish a baseline with the repository's existing `npm run test`, `npm run lint` and `npm run build` scripts where available; then run a manual launch/flipper/nudge/drain playtest. Agree the deterministic nudge/tilt design and whether the existing table geometry should be retained for the first slice. Record actual failures and behavior; make the smallest approved correction with regression coverage. Later changes to tournament, shop, placement and presentation should be separate approved tasks.
 
 The review does not establish that the current build runs or meets the new targets. No gameplay changes or test execution are included in this documentation PR.
+
+## Milestone 1 — approved directional nudge implementation
+
+**Decision:** preserve the existing table geometry and physics fixtures; implement deterministic left/up/right player nudges with the current cooldown. The existing Arrow Left/Right and Z/M flipper bindings remain; A/D are reassigned from alternate flipper keys to directional nudges to avoid simultaneous actions. W/Up selects the neutral upward nudge, and the existing HUD nudge button uses that same direction. Space/Down launch remains unchanged.
+
+First-pass tuning preserves the original 420 px/s upward component, ±130 px/s lateral envelope, and 1.6-second shared per-ball cooldown. Left/right are diagonal upward kicks biased in the requested direction, not pure horizontal impulses. Nudges are unavailable while not playing, in the shooter lane, past the drain or in a special routed animation. No geometry, scoring, module, shop or RNG algorithms elsewhere were changed.
+
+The existing automatic rescue now chooses an inward kick deterministically, retains its 1.2-second stall delay and 650 px/s upward kick, and excludes slow balls close to a held flipper. This is a conservative anti-stall/cradle safeguard, not proof of successful cradling in real play. The rescue timer resets on manual nudges and when leaving normal play. Final remapping, tilt rules, exact feel, the other gameplay randomness and full replay determinism remain open.
+
+**Regression checks:** the baseline had 28 passing tests; five new physics foundation tests and thirteen nudge/rescue tests bring the passing suite to 46. TypeScript checking and production build pass locally. Actual gameplay feel requires a playtest. Existing Vite native config and bundle-size warnings are deferred; they are outside the current physics task.

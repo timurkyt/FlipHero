@@ -182,7 +182,7 @@ export function LeftCabinetRail({
               : 'cursor-not-allowed border-[#1e264d] bg-[#0e1430] text-[#5e6a96]'
           }`}
         >
-          <span className="whitespace-nowrap">Nudge Table (W / ↑)</span>
+          <span className="whitespace-nowrap">Nudge Up (W / ↑)</span>
         </button>
       </div>
 
@@ -193,6 +193,14 @@ export function LeftCabinetRail({
           <span className="flex items-center gap-1">
             <kbd className="keycap">←</kbd>
             <kbd className="keycap">→</kbd>
+          </span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span>Nudge</span>
+          <span className="flex items-center gap-1">
+            <kbd className="keycap">A</kbd>
+            <kbd className="keycap">W</kbd>
+            <kbd className="keycap">D</kbd>
           </span>
         </div>
         <div className="flex items-center justify-between">
