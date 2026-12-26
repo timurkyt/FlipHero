@@ -1,0 +1,16 @@
+@font-face{font-family:Lucky;src:url('/fonts/BarlowCondensed-800.woff2');font-weight:800;font-display:swap}
+.lucky-game {--bar:clamp(32px,5.3vh,56px);background:#001113;color:#fff4db;display:grid;place-items:center;height:100dvh;width:100%;user-select:none;touch-action:none;overflow:hidden;font:800 clamp(14px,1.3vw,23px) Lucky,sans-serif}
+.lucky-game section{width:min(100vw,calc((100dvh - var(--bar))*1.77872));position:relative}
+.lucky-screen{width:100%;aspect-ratio:1672/940;touch-action:none}
+.lucky-screen canvas{width:100%!important;height:100%!important;display:block}
+.lucky-load{position:absolute;inset:40% 0 auto;text-align:center;color:#ffca44;font-size:1.75em}
+.lucky-game nav,.lucky-game button,.lucky-keys{display:flex;align-items:center;justify-content:center;gap:1em}
+.lucky-game nav{height:var(--bar);background:#051f20;letter-spacing:.03em}
+.lucky-game button{cursor:pointer;gap:.45em;background:none;border:0;color:#ffeecc;font:inherit;padding:0 5px}
+.lucky-game button:is(:hover,:focus-visible){color:#65fccc}
+.lucky-game button:disabled{opacity:.6;cursor:auto}
+.lucky-game svg{width:1em;height:1em}
+.lucky-keys{gap:.65em;text-transform:uppercase}
+.lucky-keys b{color:#ffcd52;letter-spacing:.07em;margin-left:.9em}
+.lucky-touch{display:none}
+@media (max-width:760px),(pointer:coarse){.lucky-touch{display:block}.lucky-keys{display:none}.lucky-game nav{gap:2vw}}
